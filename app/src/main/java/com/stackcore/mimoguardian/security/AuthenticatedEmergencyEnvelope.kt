@@ -13,7 +13,7 @@ data class AuthenticatedEmergencyEnvelope(
 )
 
 /**
- * Signs the exact versioned packet bytes and binds originId to the signing-key fingerprint.
+ * Signs incident content while excluding the mutable relay hop count, and binds originId to the signing-key fingerprint.
  * A valid self-signature proves packet integrity and continuity, not that the key belongs to
  * a real person. Trust must be established separately (for example by a verified contact link).
  */
