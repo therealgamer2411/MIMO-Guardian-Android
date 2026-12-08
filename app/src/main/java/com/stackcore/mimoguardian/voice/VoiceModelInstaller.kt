@@ -61,7 +61,7 @@ class VoiceModelInstaller(context: Context) {
                         if (entry.isDirectory) {
                             check(output.mkdirs() || output.isDirectory)
                         } else {
-                            check(output.parentFile?.mkdirs() != false)
+                            output.parentFile?.let { parent -> check(parent.mkdirs() || parent.isDirectory) }
                             FileOutputStream(output).use { zip.copyTo(it) }
                         }
                         zip.closeEntry()
