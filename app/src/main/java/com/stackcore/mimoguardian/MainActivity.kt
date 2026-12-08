@@ -59,6 +59,8 @@ private fun GuardianApplicationUi() {
     var relayEnabled by remember { mutableStateOf(false) }
     var fallEnabled by remember { mutableStateOf(false) }
     var bluetoothEnabled by remember { mutableStateOf(false) }
+    var connectedPeerCount by remember { mutableIntStateOf(0) }
+    var serviceStatus by remember { mutableStateOf("لم تبدأ الخدمة") }
     var showContacts by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
     var showDemo by remember { mutableStateOf(false) }
@@ -114,6 +116,8 @@ private fun GuardianApplicationUi() {
             val runtime = context.getSharedPreferences(GuardianMeshService.RUNTIME_PREFS, android.content.Context.MODE_PRIVATE)
             relayEnabled = runtime.getBoolean(GuardianMeshService.KEY_MESH_ENABLED, false)
             fallEnabled = runtime.getBoolean(GuardianMeshService.KEY_FALL_ENABLED, false)
+            connectedPeerCount = runtime.getInt(GuardianMeshService.KEY_PEER_COUNT, 0)
+            serviceStatus = runtime.getString(GuardianMeshService.KEY_LAST_STATUS, "لم تبدأ الخدمة") ?: "لم تبدأ الخدمة"
             delay(1500)
         }
     }
@@ -233,7 +237,7 @@ private fun GuardianApplicationUi() {
                                 }
                                 StatusPill(if (relayEnabled) "قيد التشغيل" else "متوقف", relayEnabled)
                             }
-                            Text("الأجهزة المتصلة حاليًا: " + context.getSharedPreferences(GuardianMeshService.RUNTIME_PREFS, android.content.Context.MODE_PRIVATE).getInt(GuardianMeshService.KEY_PEER_COUNT, 0) + "\nيسمح للهاتف باكتشاف أجهزة MIMO القريبة وتمرير البلاغات الموقعة تلقائيًا عبر الاتصالات المتاحة.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+                            Text("الأجهزة المتصلة حاليًا: $connectedPeerCount\n$serviceStatus\nيسمح للهاتف باكتشاف أجهزة MIMO القريبة وتمرير البلاغات الموقعة تلقائيًا عبر الاتصالات المتاحة.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(
                                     onClick = {
