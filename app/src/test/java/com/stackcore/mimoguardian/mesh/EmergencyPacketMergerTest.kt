@@ -79,6 +79,16 @@ class EmergencyPacketMergerTest {
         assertEquals(5L, result.packet?.location?.sequence)
     }
 
+    @Test fun conflictingPayloadAtSameRevisionIsRejected() {
+        val current = packet(revision = 2, hopCount = 2, status = EmergencyStatus.CANCELLED, updatedAt = 300)
+        val conflicting = packet(revision = 2, hopCount = 1, status = EmergencyStatus.ACTIVE, updatedAt = 300)
+        val result = EmergencyPacketMerger.merge(current, conflicting, 400)
+        assertFalse(result.changed)
+        assertEquals("conflicting signed snapshot at same revision", result.rejectedReason)
+        assertEquals(EmergencyStatus.CANCELLED, result.packet?.status)
+        assertEquals(2, result.packet?.hopCount)
+    }
+
     @Test fun expiredPacketCannotBeAccepted() {
         val result = EmergencyPacketMerger.merge(null, packet(), 50_000)
         assertFalse(result.changed)
