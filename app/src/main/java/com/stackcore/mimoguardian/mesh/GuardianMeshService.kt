@@ -3,6 +3,7 @@ package com.stackcore.mimoguardian.mesh
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -12,8 +13,13 @@ import androidx.core.app.NotificationCompat
 import com.stackcore.mimoguardian.GuardianApplication
 import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
 import com.stackcore.mimoguardian.security.GuardianCrypto
+import com.stackcore.mimoguardian.sensor.GuardianSensorMonitor
+import com.stackcore.mimoguardian.sensor.PossibleFallCandidate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -24,6 +30,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private lateinit var transport: NearbyMeshTransport
     private lateinit var router: EmergencyMeshRouter
     private lateinit var notificationManager: NotificationManager
+    private var sensorMonitor: GuardianSensorMonitor? = null
+    private var pendingFallJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -34,10 +42,17 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                stopFallMonitoring()
                 stopTransport()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_CANCEL_FALL -> cancelPendingFall()
+            ACTION_DISABLE_FALL -> stopFallMonitoring()
+            ACTION_ENABLE_FALL -> {
+                startRelay()
+                startFallMonitoring()
             }
             ACTION_START, null -> startRelay()
         }
@@ -72,6 +87,71 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             this
         )
         transport.start()
+    }
+
+    private fun startFallMonitoring() {
+        if (sensorMonitor != null) return
+        sensorMonitor = GuardianSensorMonitor(
+            applicationContext,
+            onPossibleFall = { candidate -> onPossibleFall(candidate) },
+            onUnavailable = { updateServiceNotification("هذا الهاتف لا يوفر مستشعر تسارع مناسبًا") }
+        ).also { monitor ->
+            if (monitor.start()) updateServiceNotification("اكتشاف الحركة مفعّل — المراقبة محلية على الهاتف")
+            else sensorMonitor = null
+        }
+    }
+
+    private fun stopFallMonitoring() {
+        sensorMonitor?.stop()
+        sensorMonitor = null
+        cancelPendingFall()
+    }
+
+    private fun onPossibleFall(candidate: PossibleFallCandidate) {
+        if (pendingFallJob?.isActive == true) return
+        showFallCountdown()
+        pendingFallJob = serviceScope.launch {
+            delay(FALL_CONFIRMATION_WINDOW_MS)
+            if (!isActive || !::router.isInitialized) return@launch
+            val now = System.currentTimeMillis()
+            val packet = EmergencyPacketFactory(
+                EmergencyEnvelopeAuthenticator(GuardianCrypto())
+            ).possibleFall(now)
+            val published = router.publish(packet, now)
+            notificationManager.cancel(FALL_NOTIFICATION_ID)
+            updateServiceNotification(
+                if (published) "تم إنشاء استغاثة سقوط وإدخالها في شبكة الترحيل"
+                else "تعذر إنشاء استغاثة السقوط — تحقق من حالة الشبكة"
+            )
+            pendingFallJob = null
+        }
+    }
+
+    private fun showFallCountdown() {
+        val cancelIntent = Intent(this, GuardianMeshService::class.java).setAction(ACTION_CANCEL_FALL)
+        val cancelPendingIntent = PendingIntent.getService(
+            this, FALL_CANCEL_REQUEST, cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, EMERGENCY_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("هل تعرضت لسقوط؟")
+            .setContentText("سيتم إنشاء استغاثة بعد 20 ثانية إذا لم تلغِ التنبيه.")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(
+                "رصد الهاتف نمط حركة قد يشير إلى سقوط. إذا كنت بخير، اضغط «أنا بخير» لإلغاء الاستغاثة. إذا لم يحدث تفاعل، سيُنشئ الهاتف رسالة استغاثة ويمررها عبر الشبكة."
+            ))
+            .addAction(0, "أنا بخير — إلغاء", cancelPendingIntent)
+            .setAutoCancel(false)
+            .setOngoing(true)
+            .build()
+        notificationManager.notify(FALL_NOTIFICATION_ID, notification)
+    }
+
+    private fun cancelPendingFall() {
+        pendingFallJob?.cancel()
+        pendingFallJob = null
+        notificationManager.cancel(FALL_NOTIFICATION_ID)
+        updateServiceNotification("تم إلغاء تنبيه السقوط")
     }
 
     override fun onPeerConnected(endpointId: String) {
@@ -148,6 +228,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     override fun onDestroy() {
+        stopFallMonitoring()
         stopTransport()
         serviceScope.cancel()
         super.onDestroy()
@@ -158,8 +239,14 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     companion object {
         const val ACTION_START = "com.stackcore.mimoguardian.mesh.START"
         const val ACTION_STOP = "com.stackcore.mimoguardian.mesh.STOP"
+        const val ACTION_ENABLE_FALL = "com.stackcore.mimoguardian.mesh.ENABLE_FALL"
+        const val ACTION_DISABLE_FALL = "com.stackcore.mimoguardian.mesh.DISABLE_FALL"
+        const val ACTION_CANCEL_FALL = "com.stackcore.mimoguardian.mesh.CANCEL_FALL"
         private const val SERVICE_CHANNEL = "guardian_mesh_service"
         private const val EMERGENCY_CHANNEL = "guardian_emergency_alerts"
         private const val SERVICE_NOTIFICATION_ID = 4101
+        private const val FALL_NOTIFICATION_ID = 4102
+        private const val FALL_CONFIRMATION_WINDOW_MS = 20_000L
+        private const val FALL_CANCEL_REQUEST = 4103
     }
 }
