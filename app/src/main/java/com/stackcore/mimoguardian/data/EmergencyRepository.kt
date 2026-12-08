@@ -7,7 +7,7 @@ import com.stackcore.mimoguardian.mesh.EmergencyPacketMerger
 data class EmergencyAcceptResult(val firstAlert:Boolean,val changed:Boolean,val rejectedReason:String?=null)
 data class StoredEmergencyEnvelope(val packet:EmergencyPacket,val signedEnvelopeBytes:ByteArray?)
 
-/** Call only after transport authentication has verified the packet origin. */
+/** Call only after the origin signature has been verified by EmergencyEnvelopeAuthenticator. */
 class EmergencyRepository(private val db:GuardianDatabase){
  private val dao=db.emergencyDao()
 
@@ -23,15 +23,21 @@ class EmergencyRepository(private val db:GuardianDatabase){
   }
   val merged=EmergencyPacketMerger.merge(existing?.toPacket(),packet,now)
   if(merged.changed && merged.packet!=null) {
-   dao.put(EmergencyEntity.from(merged.packet,signedEnvelopeBytes))
+   val envelopeToKeep = when {
+    existing==null -> signedEnvelopeBytes
+    packet.revision > existing.revision -> signedEnvelopeBytes
+    else -> existing.signedEnvelopeBytes
+   }
+   dao.put(EmergencyEntity.from(merged.packet,envelopeToKeep))
    dao.trimToMax(MAX_STORED_EMERGENCIES)
   }
   EmergencyAcceptResult(merged.isFirstReceipt,merged.changed,merged.rejectedReason)
  }
 
  suspend fun get(id:String)=dao.find(id)?.toPacket()
+ suspend fun getStoredEnvelope(id:String):StoredEmergencyEnvelope? =
+  dao.find(id)?.let { StoredEmergencyEnvelope(it.toPacket(),it.signedEnvelopeBytes) }
  suspend fun active(now:Long)=dao.active(now).map{it.toPacket()}
- /** Includes cancellation/resolution records so terminal updates can propagate. */
  suspend fun pendingForRelay(now:Long)=dao.pendingRelay(now).map{it.toPacket()}
  suspend fun pendingEnvelopes(now:Long)=dao.pendingRelay(now).map{
   StoredEmergencyEnvelope(it.toPacket(),it.signedEnvelopeBytes)
