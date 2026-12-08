@@ -231,7 +231,7 @@ private fun GuardianApplicationUi() {
                         }
                         1 -> {
                             SectionHeading("شبكة MIMO القريبة", "اتصال مباشر بين الأجهزة لتمرير البلاغات")
-                            Surface(color = Brush.verticalGradient(listOf(Navy, NavySoft)), shape = RoundedCornerShape(26.dp), modifier = Modifier.fillMaxWidth()) {
+                            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Brush.verticalGradient(listOf(Navy, NavySoft)))) {
                                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f)) {
@@ -339,7 +339,7 @@ private fun HeaderBlock(subtitle: String) {
 
 @Composable
 private fun HeroEmergencyCard(protected: Boolean, onSos: () -> Unit) {
-    Surface(color = Brush.linearGradient(listOf(Navy, NavySoft)), shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Brush.linearGradient(listOf(Navy, NavySoft)))) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(if (protected) Color(0xFF5ED0B2) else Gold, CircleShape))
