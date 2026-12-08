@@ -81,11 +81,13 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             startForeground(SERVICE_NOTIFICATION_ID, notification)
         }
 
-        val repository = (application as GuardianApplication).emergencyRepository
+        val guardianApp = application as GuardianApplication
+        val repository = guardianApp.emergencyRepository
         val authenticator = EmergencyEnvelopeAuthenticator(GuardianCrypto())
         router = EmergencyMeshRouter(
             repository = repository,
             authenticator = authenticator,
+            trustedContacts = guardianApp.trustedContactRepository,
             broadcast = { bytes -> if (::transport.isInitialized) transport.sendToAll(bytes) },
             onFirstAlert = { packet -> showEmergencyRelayNotification(packet) },
             onRejected = { message -> updateServiceNotification("تعذر تمرير رسالة: $message") }
