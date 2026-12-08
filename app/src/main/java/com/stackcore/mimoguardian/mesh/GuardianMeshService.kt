@@ -68,7 +68,15 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 startRelay()
                 startFallMonitoring()
             }
-            ACTION_START, null -> startRelay()
+            ACTION_START, null -> {
+                startRelay()
+                // Android may recreate a START_STICKY service with a null Intent.
+                // Restore the user's previously enabled fall monitor after the
+                // foreground service has been promoted again.
+                if (runtimePrefs().getBoolean(KEY_FALL_ENABLED, false)) {
+                    startFallMonitoring()
+                }
+            }
         }
         return START_STICKY
     }
