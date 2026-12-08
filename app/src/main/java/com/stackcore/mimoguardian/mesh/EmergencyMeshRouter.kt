@@ -42,7 +42,12 @@ class EmergencyMeshRouter(
             val stored = repository.getStoredEnvelope(incomingPacket.sosId) ?: return false
             val storedBytes = stored.signedEnvelopeBytes ?: return false
             val latestEnvelope = authenticator.decode(storedBytes)
-            val forwarded = authenticator.forward(latestEnvelope, nowEpochMs) ?: return false
+            val forwarded = try {
+                authenticator.forward(latestEnvelope, nowEpochMs)
+            } catch (relayError: Exception) {
+                onRejected(relayError.message ?: "Relay route validation failed")
+                null
+            } ?: return true // Stored and authenticated; ACK this peer even if no further relay is possible.
             val forwardedPacket = authenticator.open(forwarded)
             val forwardedBytes = authenticator.encode(forwarded)
             repository.updateRelayEnvelope(forwardedPacket, forwardedBytes)
