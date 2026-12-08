@@ -18,6 +18,8 @@ data class AuthenticatedEmergencyEnvelope(
  * a real person. Trust must be established separately (for example by a verified contact link).
  */
 class EmergencyEnvelopeAuthenticator(private val crypto: GuardianCrypto) {
+    fun localOriginId(): String = fingerprint(crypto.signingPublicKey())
+
     fun seal(packet: EmergencyPacket): AuthenticatedEmergencyEnvelope {
         val signed = crypto.sign(EmergencyWireCodec.encode(packet))
         require(packet.originId == fingerprint(signed.publicKeyX509)) {
