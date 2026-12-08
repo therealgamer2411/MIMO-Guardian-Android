@@ -94,10 +94,7 @@ object EmergencyPacketMerger {
         val incomingFix = incoming.location
         val currentFix = current.location
         val locationIsNewer = incomingFix != null &&
-            (currentFix == null ||
-                incomingFix.sequence > currentFix.sequence ||
-                (incomingFix.sequence == currentFix.sequence &&
-                    incomingFix.capturedAtEpochMs > currentFix.capturedAtEpochMs))
+            (currentFix == null || incomingFix.sequence > currentFix.sequence)
 
         val statusIsNewer = incoming.revision > current.revision
         val nextStatus = if (statusIsNewer) incoming.status else current.status
