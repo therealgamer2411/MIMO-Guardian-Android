@@ -216,23 +216,24 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         serviceScope.launch {
             val profile = GuardianProfileStore(applicationContext).read()
             if (profile.displayName.isBlank() || profile.email.isBlank()) {
-                updateServiceNotification("تم حفظ الاستغاثة وتمريرها عبر Mesh؛ أضف الاسم والبريد لتفعيل التقرير السحابي")
+                updateServiceNotification("الاستغاثة محفوظة عبر Mesh؛ افتح ملف الطوارئ وأدخل الاسم والبريد لتفعيل البلاغ السحابي")
                 return@launch
             }
             val language = resources.configuration.locales[0]?.language ?: "ar"
             val client = EmergencyDispatchClient()
             val retryDelays = listOf(0L, 15_000L, 45_000L)
+            var lastFailure = "تعذر الاتصال بالخادم"
             for ((index, waitMs) in retryDelays.withIndex()) {
                 if (waitMs > 0) delay(waitMs)
-                val sent = runCatching { client.send(packet, profile, language, summary) }.getOrDefault(false)
-                if (sent) {
-                    updateServiceNotification("تم إرسال تقرير الطوارئ السحابي بنجاح — رقم البلاغ ${packet.sosId.take(8)}")
+                val result = client.send(packet, profile, language, summary)
+                if (result.accepted) {
+                    updateServiceNotification("استلم خادم الإبلاغ الطلب للإرسال الآلي — رقم البلاغ ${packet.sosId.take(8)}")
                     return@launch
                 }
-                if (index == retryDelays.lastIndex) {
-                    updateServiceNotification("تعذر الوصول إلى الإبلاغ السحابي؛ الاستغاثة محفوظة ومستمرة عبر Mesh")
-                }
+                lastFailure = result.message
+                if (result.httpCode in 400..499 && result.httpCode != 429) break
             }
+            updateServiceNotification("تعذر الإبلاغ السحابي: ${lastFailure.take(90)}. الاستغاثة محفوظة ومستمرة عبر Mesh")
         }
     }
 
