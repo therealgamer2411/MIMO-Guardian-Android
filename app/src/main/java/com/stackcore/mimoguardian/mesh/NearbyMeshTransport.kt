@@ -40,6 +40,7 @@ class NearbyMeshTransport(
     private val appContext = context.applicationContext
     private val client: ConnectionsClient = Nearby.getConnectionsClient(appContext)
     private val connectedEndpoints = linkedSetOf<String>()
+    private val pendingEndpoints = linkedSetOf<String>()
     private val strategy = Strategy.P2P_CLUSTER
     private val serviceId = context.applicationContext.packageName + ".guardian.mesh.v1"
 
@@ -61,6 +62,7 @@ class NearbyMeshTransport(
         }
 
         override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
+            synchronized(connectedEndpoints) { pendingEndpoints.remove(endpointId) }
             if (result.status.isSuccess) {
                 synchronized(connectedEndpoints) { connectedEndpoints.add(endpointId) }
                 listener.onPeerConnected(endpointId)
@@ -70,18 +72,36 @@ class NearbyMeshTransport(
         }
 
         override fun onDisconnected(endpointId: String) {
-            synchronized(connectedEndpoints) { connectedEndpoints.remove(endpointId) }
+            synchronized(connectedEndpoints) {
+                connectedEndpoints.remove(endpointId)
+                pendingEndpoints.remove(endpointId)
+            }
             listener.onPeerDisconnected(endpointId)
         }
     }
 
     private val discoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
-            client.requestConnection(endpointName, endpointId, lifecycleCallback)
-                .addOnFailureListener { reportFailure("Request connection", it) }
+            val shouldRequest = synchronized(connectedEndpoints) {
+                if (endpointId in connectedEndpoints || endpointId in pendingEndpoints ||
+                    connectedEndpoints.size + pendingEndpoints.size >= MAX_PEERS
+                ) false else {
+                    pendingEndpoints.add(endpointId)
+                    true
+                }
+            }
+            if (shouldRequest) {
+                client.requestConnection(endpointName, endpointId, lifecycleCallback)
+                    .addOnFailureListener {
+                        synchronized(connectedEndpoints) { pendingEndpoints.remove(endpointId) }
+                        reportFailure("Request connection", it)
+                    }
+            }
         }
 
-        override fun onEndpointLost(endpointId: String) = Unit
+        override fun onEndpointLost(endpointId: String) {
+            synchronized(connectedEndpoints) { pendingEndpoints.remove(endpointId) }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -127,11 +147,18 @@ class NearbyMeshTransport(
         client.stopAdvertising()
         client.stopDiscovery()
         client.stopAllEndpoints()
-        synchronized(connectedEndpoints) { connectedEndpoints.clear() }
+        synchronized(connectedEndpoints) {
+            connectedEndpoints.clear()
+            pendingEndpoints.clear()
+        }
     }
 
     private fun reportFailure(operation: String, error: Exception?) {
         val detail = error?.localizedMessage?.take(180) ?: "Unknown transport error"
         listener.onTransportError("$operation: $detail")
+    }
+
+    companion object {
+        private const val MAX_PEERS = 12
     }
 }
