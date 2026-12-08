@@ -7,7 +7,8 @@ class GuardianApplication:Application(){
  lateinit var emergencyRepository:EmergencyRepository; private set
  override fun onCreate(){
   super.onCreate()
-  database=Room.databaseBuilder(applicationContext,GuardianDatabase::class.java,"mimo-guardian.db").build()
+  database=Room.databaseBuilder(applicationContext,GuardianDatabase::class.java,"mimo-guardian.db").addMigrations(GuardianDatabase.MIGRATION_1_2)
+            .build()
   emergencyRepository=EmergencyRepository(database)
  }
 }
