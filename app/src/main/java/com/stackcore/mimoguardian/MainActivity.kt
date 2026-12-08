@@ -294,7 +294,7 @@ private fun GuardianApplicationUi() {
                                 }
                                 StatusPill(if (fallEnabled) "مفعّل" else "متوقف", fallEnabled)
                             }
-                            Text("تحليل التسارع والدوران والسقوط الحر والسكون بعد الاصطدام. عند الاشتباه يبدأ عدّ تنازلي للإلغاء قبل إنشاء البلاغ.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+                            Text("مسار استغاثة مستقل تمامًا عن الميكروفون وبصمة الصوت. يحلل التسارع والدوران والسقوط الحر والاصطدام والسكون؛ إذا فقد الشخص وعيه أو لم يستطع الكلام، يمكن للهاتف إرسال استغاثة السقوط تلقائيًا بعد مهلة الإلغاء.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(
                                     onClick = {
@@ -327,7 +327,7 @@ private fun GuardianApplicationUi() {
                                 }
                                 StatusPill(if (voiceEnabled) "يستمع" else if (voiceEnrolled) "البصمة مسجلة" else "غير مسجل", voiceEnabled || voiceEnrolled)
                             }
-                            Text("استماع محلي دون إنترنت، ثم التعرف على عبارة الاستغاثة والتحقق من بصمة المتحدث قبل إنشاء البلاغ. لا يتم رفع الصوت أو البصمة إلى الخادم.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+                            Text("مسار ثانٍ مستقل: يتعرف محليًا على عبارات النجدة ويتحقق من بصمة صاحب الحساب. شرط البصمة يخص الاستغاثة الصوتية فقط، ولا يعطل استغاثة السقوط أو زر SOS اليدوي. لا يتم رفع الصوت أو البصمة إلى الخادم.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
                             Button(onClick = {
                                 pendingVoiceAction = GuardianMeshService.ACTION_ENROLL_VOICE
                                 if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -347,7 +347,7 @@ private fun GuardianApplicationUi() {
                                     context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_VOICE)); voiceEnabled = false
                                 }, enabled = voiceEnabled, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("إيقاف") }
                             }
-                            Text("دقة النموذج العربي وحدّ مطابقة الصوت يحتاجان معايرة على الهاتف. بصمة الصوت لا تمنع وحدها التسجيلات المعاد تشغيلها أو تقليد الصوت.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
+                            Text("الحماية لها محفزان: السقوط دون كلام، وطلب النجدة بصوت صاحب الحساب. يلزم اختبار دقة النموذج العربي ومعايرة البصمة على الهاتف؛ كما أن البصمة وحدها لا تمنع التسجيلات المعاد تشغيلها أو تقليد الصوت.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
                         }
                     }
 

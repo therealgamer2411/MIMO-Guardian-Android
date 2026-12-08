@@ -173,6 +173,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         cancelPendingFall()
     }
 
+    /** Fall is an independent emergency trigger: no microphone, speech, or owner voiceprint is required. */
     private fun onPossibleFall(candidate: PossibleFallCandidate) {
         if (pendingFallJob?.isActive == true || activeIncident?.status == EmergencyStatus.ACTIVE) return
         showFallCountdown(candidate)
@@ -181,6 +182,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             if (!isActive || !::router.isInitialized) return@launch
             val now = System.currentTimeMillis()
             val initialLocation = prepareInitialLocation()
+            // Do not route fall events through VoiceDistressEngine or biometric checks.
             val packet = EmergencyPacketFactory(
                 EmergencyEnvelopeAuthenticator(GuardianCrypto())
             ).possibleFall(now, initialLocation)

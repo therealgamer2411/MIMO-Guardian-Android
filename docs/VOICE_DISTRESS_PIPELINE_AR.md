@@ -20,3 +20,13 @@
 - Speaker embeddings alone do not provide robust liveness or replay resistance. A recording or high-quality voice clone may still spoof a voice biometric. Do not market this as unspoofable identity proof.
 - Android/OEM battery management, force-stop, microphone privacy controls, and foreground-service policy can interrupt background capture. The service must remain visibly active; this is not a guarantee of uninterrupted monitoring after force-stop or reboot.
 - A successful local speaker match and phrase recognition still require end-to-end field validation of Mesh delivery, backend dispatch, email, and dashboard updates.
+
+
+## Two independent SOS triggers
+MIMO Guardian has two independent automatic triggers:
+1. **Possible fall / unconscious user:** the accelerometer + gyroscope fall pipeline creates a `POSSIBLE_FALL` incident after the impact/stillness heuristic and a 20-second cancel window. It does not require microphone permission, speech recognition, or an enrolled voiceprint. If the user cannot speak or is unconscious, this path can still publish the alert.
+2. **Spoken distress:** the offline speech recognizer detects a configured Arabic distress phrase and the speaker embedding must match the enrolled account owner before creating a `VOICE_DISTRESS` incident. This biometric gate applies only to this spoken trigger.
+
+Manual SOS is also independent. A fall alert must never be blocked because voice enrollment is missing, voice recognition is stopped, the speaker does not match, or the microphone is unavailable.
+
+The fall detector is a sensor heuristic, not a medical diagnosis. The 20-second cancellation window, sensitivity, false-positive rate, and missed-fall rate need field calibration. A phone not being worn or carried, sensor failure, a dead battery, force-stop, or OS restrictions can prevent detection.
