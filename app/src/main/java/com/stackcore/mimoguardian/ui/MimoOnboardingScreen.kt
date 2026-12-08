@@ -74,10 +74,10 @@ fun MimoOnboardingScreen(
                         Field(name, { name = it; error = "" }, "الاسم الكامل")
                         Field(email, { email = it; error = "" }, "البريد الإلكتروني")
                         if (error.isNotBlank()) Text(error, color = Color(0xFFFF8B91), fontSize = 11.sp)
-                        ActionButton("حفظ ومتابعة") {
+                        ActionButton("حفظ ومتابعة", onClick = {
                             if (name.trim().length < 2 || !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) error = "أدخل اسمك وبريدًا إلكترونيًا صحيحًا."
                             else { onSaveProfile(name.trim(), email.trim()); stage = 1 }
-                        }
+                        })
                         TextButton(onClick = { stage = 1 }) { Text("إكمال الملف الشخصي لاحقًا", color = MutedText) }
                         Text("تُحفظ بياناتك على الهاتف بصورة مشفّرة.", color = MutedText, fontSize = 10.sp)
                     }
