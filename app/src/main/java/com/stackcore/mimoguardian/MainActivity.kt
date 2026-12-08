@@ -1,6 +1,7 @@
 package com.stackcore.mimoguardian
 
 import android.bluetooth.BluetoothManager
+import android.location.LocationManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -40,6 +41,7 @@ import com.stackcore.mimoguardian.mesh.GuardianMeshService
 import com.stackcore.mimoguardian.platform.GuardianPermissionPolicy
 import com.stackcore.mimoguardian.ui.TrustedContactsDialog
 import com.stackcore.mimoguardian.ui.FirstAidAssistantDialog
+import com.stackcore.mimoguardian.ui.MimoOnboardingScreen
 import kotlinx.coroutines.delay
 
 private val Ink = Color(0xFF14243A)
@@ -83,6 +85,9 @@ private fun GuardianApplicationUi() {
     val profileStore = remember { GuardianProfileStore(context) }
     var profileName by remember { mutableStateOf(profileStore.read().displayName) }
     var profileEmail by remember { mutableStateOf(profileStore.read().email) }
+    val onboardingPrefs = remember { context.getSharedPreferences("mimo_first_run", android.content.Context.MODE_PRIVATE) }
+    var onboardingComplete by remember { mutableStateOf(onboardingPrefs.getBoolean("complete_v1", false)) }
+    var locationEnabled by remember { mutableStateOf(false) }
 
     fun adapterEnabled(): Boolean = runCatching {
         context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
@@ -103,6 +108,9 @@ private fun GuardianApplicationUi() {
                 relayEnabled = true
             }
         } else serviceStatus = "يلزم منح صلاحيات الأجهزة القريبة لتشغيل الشبكة"
+    }
+    val onboardingPermissionsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        if (grants.values.any { !it }) serviceStatus = "يمكنك منح الصلاحيات لاحقًا من إعدادات الهاتف. بعض وظائف الاتصال والموقع ستظل غير متاحة."
     }
     val manualSosLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         if (grants.values.all { it }) {
@@ -129,6 +137,10 @@ private fun GuardianApplicationUi() {
             recentHistory = runCatching { repository.recentHistory(30) }.getOrDefault(recentHistory)
             hasActiveLocalIncident = runCatching { repository.activeForOrigin(localOriginId, System.currentTimeMillis()).any { it.status.name == "ACTIVE" } }.getOrDefault(hasActiveLocalIncident)
             bluetoothEnabled = adapterEnabled()
+            locationEnabled = runCatching {
+                val manager = context.getSystemService(LocationManager::class.java)
+                manager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true || manager?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
+            }.getOrDefault(false)
             val runtime = context.getSharedPreferences(GuardianMeshService.RUNTIME_PREFS, android.content.Context.MODE_PRIVATE)
             relayEnabled = runtime.getBoolean(GuardianMeshService.KEY_MESH_ENABLED, false)
             fallEnabled = runtime.getBoolean(GuardianMeshService.KEY_FALL_ENABLED, false)
@@ -138,6 +150,15 @@ private fun GuardianApplicationUi() {
             serviceStatus = runtime.getString(GuardianMeshService.KEY_LAST_STATUS, "لم تبدأ الخدمة") ?: "لم تبدأ الخدمة"
             delay(1500)
         }
+    }
+
+    val setupPermissions = remember { (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct().toTypedArray() }
+    val setupPermissionsReady = GuardianPermissionPolicy.missing(context, setupPermissions).isEmpty()
+    val setupInitialStage = when {
+        profileName.isBlank() || profileEmail.isBlank() -> 0
+        !setupPermissionsReady || !bluetoothEnabled || !locationEnabled -> 1
+        !voiceEnrolled -> 2
+        else -> 3
     }
 
     if (showContacts) TrustedContactsDialog(onDismiss = { showContacts = false })
@@ -176,6 +197,42 @@ private fun GuardianApplicationUi() {
     )
     MaterialTheme(colorScheme = scheme) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            if (!onboardingComplete) {
+                MimoOnboardingScreen(
+                    initialStage = setupInitialStage,
+                    savedName = profileName,
+                    savedEmail = profileEmail,
+                    permissionsReady = setupPermissionsReady,
+                    bluetoothReady = bluetoothEnabled,
+                    locationReady = locationEnabled,
+                    voiceEnrolled = voiceEnrolled,
+                    voiceStatus = serviceStatus,
+                    onSaveProfile = { name, email ->
+                        profileStore.save(name, email)
+                        profileName = name
+                        profileEmail = email
+                    },
+                    onPrepareDevices = {
+                        val missing = GuardianPermissionPolicy.missing(context, setupPermissions)
+                        when {
+                            missing.isNotEmpty() -> onboardingPermissionsLauncher.launch(missing.toTypedArray())
+                            !adapterEnabled() -> enableBluetoothLauncher.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                            !locationEnabled -> context.startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        }
+                    },
+                    onStartVoiceEnrollment = {
+                        pendingVoiceAction = GuardianMeshService.ACTION_ENROLL_VOICE
+                        if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENROLL_VOICE))
+                        else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                    },
+                    onSkipVoice = { onboardingPrefs.edit().putBoolean("voice_skipped_v1", true).apply() },
+                    onFinish = {
+                        onboardingPrefs.edit().putBoolean("complete_v1", true).apply()
+                        onboardingComplete = true
+                    }
+                )
+            } else {
             Scaffold(
                 containerColor = Canvas,
                 bottomBar = {
@@ -338,6 +395,7 @@ private fun GuardianApplicationUi() {
                     }
                     Spacer(Modifier.height(12.dp))
                 }
+            }
             }
         }
     }
