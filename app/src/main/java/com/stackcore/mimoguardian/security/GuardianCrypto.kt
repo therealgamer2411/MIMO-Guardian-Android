@@ -64,7 +64,7 @@ class GuardianCrypto(
     }
 
     fun encryptForRecipient(plainText: ByteArray, recipientRsaPublicKeyX509: ByteArray, associatedData: ByteArray = byteArrayOf()): EncryptedPayload {
-        require(plainText.size <= 48 * 1024) { "Sensitive payload exceeds 48 KiB limit" }
+        require(plainText.size <= 24 * 1024) { "Sensitive payload exceeds 24 KiB limit" }
         val recipientKey = KeyFactory.getInstance("RSA")
             .generatePublic(X509EncodedKeySpec(recipientRsaPublicKeyX509))
 
