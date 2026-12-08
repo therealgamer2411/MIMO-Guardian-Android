@@ -1,21 +1,34 @@
 package com.stackcore.mimoguardian
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.stackcore.mimoguardian.mesh.GuardianMeshService
+import com.stackcore.mimoguardian.platform.GuardianPermissionPolicy
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -26,6 +39,23 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun GuardianHome() {
+    val context = LocalContext.current
+    var relayEnabled by remember { mutableStateOf(false) }
+
+    fun startRelay() {
+        val intent = Intent(context, GuardianMeshService::class.java)
+            .setAction(GuardianMeshService.ACTION_START)
+        ContextCompat.startForegroundService(context, intent)
+        relayEnabled = true
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val allGranted = grants.values.all { it }
+        if (allGranted) startRelay()
+    }
+
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             Column(
@@ -35,8 +65,34 @@ private fun GuardianHome() {
                 Text("MIMO GUARDIAN", style = MaterialTheme.typography.headlineMedium)
                 Text("Personal safety • Offline-capable emergency network")
                 StatusCard("Guardian Core", "Not yet calibrated", "Sensor integration pending")
-                StatusCard("MIMO Mesh", "Not connected", "Transport integration pending")
-                StatusCard("Emergency relay", "Standby", "No active emergency")
+                StatusCard("MIMO Mesh", if (relayEnabled) "Starting" else "Not connected",
+                    "Nearby relay works without mobile internet when supported radios and permissions are available")
+                StatusCard("Emergency relay", "Standby", "Incoming authenticated alerts are stored and forwarded automatically")
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = {
+                        val required = GuardianPermissionPolicy.relayPermissions()
+                        val missing = GuardianPermissionPolicy.missing(context, required)
+                        if (missing.isEmpty()) startRelay()
+                        else permissionLauncher.launch(missing.toTypedArray())
+                    }) {
+                        Text("تشغيل مشاركة الشبكة")
+                    }
+                    OutlinedButton(onClick = {
+                        context.startService(
+                            Intent(context, GuardianMeshService::class.java)
+                                .setAction(GuardianMeshService.ACTION_STOP)
+                        )
+                        relayEnabled = false
+                    }) {
+                        Text("إيقاف")
+                    }
+                }
+
+                Text(
+                    "عند تشغيل المشاركة، قد يستقبل هاتفك رسائل الاستغاثة ويمررها تلقائيًا. لن يُطلب منك قبول كل رسالة أو الضغط على زر لمواصلة التمرير. يمكنك إيقاف المشاركة في أي وقت.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
                 Text(
                     "This development build is not an emergency service and has not been validated for real-world rescue use.",
                     style = MaterialTheme.typography.bodySmall
