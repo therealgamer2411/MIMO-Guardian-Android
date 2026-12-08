@@ -68,6 +68,7 @@ private fun GuardianApplicationUi() {
     var showMedic by remember { mutableStateOf(false) }
     var voiceEnabled by remember { mutableStateOf(false) }
     var voiceEnrolled by remember { mutableStateOf(com.stackcore.mimoguardian.voice.VoiceBiometricStore(context).hasProfile()) }
+    var pendingVoiceAction by remember { mutableStateOf(GuardianMeshService.ACTION_ENROLL_VOICE) }
     var activeTab by remember { mutableStateOf("الرئيسية") }
     val profileStore = remember { GuardianProfileStore(context) }
     var profileName by remember { mutableStateOf(profileStore.read().displayName) }
@@ -108,7 +109,7 @@ private fun GuardianApplicationUi() {
     val voicePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENROLL_VOICE))
+        if (granted) ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(pendingVoiceAction))
         else serviceStatus = "لم يتم منح إذن الميكروفون"
     }
     val fallPermissionLauncher = rememberLauncherForActivityResult(
@@ -328,6 +329,7 @@ private fun GuardianApplicationUi() {
                             }
                             Text("استماع محلي دون إنترنت، ثم التعرف على عبارة الاستغاثة والتحقق من بصمة المتحدث قبل إنشاء البلاغ. لا يتم رفع الصوت أو البصمة إلى الخادم.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
                             Button(onClick = {
+                                pendingVoiceAction = GuardianMeshService.ACTION_ENROLL_VOICE
                                 if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
                                     ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENROLL_VOICE))
                                 else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
@@ -336,6 +338,7 @@ private fun GuardianApplicationUi() {
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(onClick = {
+                                    pendingVoiceAction = GuardianMeshService.ACTION_ENABLE_VOICE
                                     if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
                                         ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_VOICE))
                                     else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
