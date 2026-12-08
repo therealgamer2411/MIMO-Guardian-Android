@@ -23,8 +23,8 @@ This repository is the independent Kotlin implementation. The original hackathon
 Open the repository in Android Studio or run the GitHub Actions workflow:
 
 - Workflow: [Android build](.github/workflows/android-build.yml)
-- CI builds a debug APK and runs JVM unit tests.
-- The APK is uploaded as the `mimo-guardian-debug-apk` workflow artifact.
+- The workflow is configured to build a debug APK and run JVM unit tests.
+- After a successful run, the APK is uploaded as the `mimo-guardian-debug-apk` workflow artifact.
 
 ## Current limitations — important
 
