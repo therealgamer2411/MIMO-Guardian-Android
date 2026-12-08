@@ -35,6 +35,8 @@ class FallDetectionEngineTest {
         sample(engine, 0.2f, 0)
         sample(engine, 0.2f, 120)
         sample(engine, 3.2f, 240)
+        // The phone rotates rapidly at impact, then settles before the stillness window.
+        engine.onGyroscope(0f, 0f, 0f, 300)
         sample(engine, 1.0f, 300)
         sample(engine, 1.0f, 800)
         sample(engine, 2.0f, 900)
