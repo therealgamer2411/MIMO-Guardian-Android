@@ -32,6 +32,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.core.content.ContextCompat
 import com.stackcore.mimoguardian.dispatch.GuardianProfileStore
+import com.stackcore.mimoguardian.data.EmergencyEntity
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.stackcore.mimoguardian.mesh.GuardianMeshService
 import com.stackcore.mimoguardian.platform.GuardianPermissionPolicy
 import com.stackcore.mimoguardian.ui.TrustedContactsDialog
@@ -74,6 +78,7 @@ private fun GuardianApplicationUi() {
     var voiceEnrolled by remember { mutableStateOf(com.stackcore.mimoguardian.voice.VoiceBiometricStore(context).hasProfile()) }
     var pendingVoiceAction by remember { mutableStateOf(GuardianMeshService.ACTION_ENROLL_VOICE) }
     var activeTab by remember { mutableIntStateOf(0) }
+    var recentHistory by remember { mutableStateOf<List<EmergencyEntity>>(emptyList()) }
     val profileStore = remember { GuardianProfileStore(context) }
     var profileName by remember { mutableStateOf(profileStore.read().displayName) }
     var profileEmail by remember { mutableStateOf(profileStore.read().email) }
@@ -117,7 +122,9 @@ private fun GuardianApplicationUi() {
     }
 
     LaunchedEffect(Unit) {
+        val repository = (context.applicationContext as GuardianApplication).emergencyRepository
         while (true) {
+            recentHistory = runCatching { repository.recentHistory(30) }.getOrDefault(recentHistory)
             bluetoothEnabled = adapterEnabled()
             val runtime = context.getSharedPreferences(GuardianMeshService.RUNTIME_PREFS, android.content.Context.MODE_PRIVATE)
             relayEnabled = runtime.getBoolean(GuardianMeshService.KEY_MESH_ENABLED, false)
@@ -170,8 +177,8 @@ private fun GuardianApplicationUi() {
                 containerColor = Canvas,
                 bottomBar = {
                     NavigationBar(containerColor = White, tonalElevation = 10.dp) {
-                        val tabs = listOf("الرئيسية", "الشبكة", "الحماية", "حسابي")
-                        val symbols = listOf("⌂", "⌁", "◇", "○")
+                        val tabs = listOf("الرئيسية", "الشبكة", "الحماية", "السجل", "حسابي")
+                        val symbols = listOf("⌂", "⌁", "◇", "≡", "○")
                         tabs.forEachIndexed { index, label ->
                             NavigationBarItem(
                                 selected = activeTab == index,
@@ -190,7 +197,7 @@ private fun GuardianApplicationUi() {
                 ) {
                     Spacer(Modifier.height(5.dp))
                     HeaderBlock(
-                        subtitle = when (activeTab) { 1 -> "اتصال قريب وتمرير البلاغات"; 2 -> "إعدادات الحماية الشخصية"; 3 -> "بياناتك وجهات ثقتك"; else -> "شبكة أمان شخصية وقت الحاجة" }
+                        subtitle = when (activeTab) { 1 -> "اتصال قريب وتمرير البلاغات"; 2 -> "إعدادات الحماية الشخصية"; 3 -> "البلاغات المحفوظة على هذا الهاتف"; 4 -> "بياناتك وجهات ثقتك"; else -> "شبكة أمان شخصية وقت الحاجة" }
                     )
 
                     when (activeTab) {
@@ -300,6 +307,11 @@ private fun GuardianApplicationUi() {
                             Surface(color = Color(0xFFFFF8EC), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                                 Text("مهم: اكتشاف السقوط وبصمة الصوت خوارزميات مساعدة تحتاج إلى معايرة واختبار على الهاتف. عند تعذّر الكلام، يظل مسار السقوط وزر SOS اليدوي مستقلين عن بصمة الصوت.", color = Color(0xFF80643C), fontSize = 11.sp, lineHeight = 18.sp, modifier = Modifier.padding(15.dp))
                             }
+                        }
+                        3 -> {
+                            SectionHeading("سجل البلاغات", "آخر البلاغات التي استقبلها أو أنشأها هذا الهاتف")
+                            EmergencyHistoryList(recentHistory)
+                            Text("تُحفظ بيانات البلاغات محليًا وفق سياسة الاحتفاظ داخل التطبيق.", color = Muted, fontSize = 10.sp, lineHeight = 16.sp)
                         }
                         else -> {
                             SectionHeading("حسابك وجهات الثقة", "إدارة البيانات المستخدمة في حالات الطوارئ")
@@ -441,6 +453,45 @@ private fun ProfilePanel(name: String, email: String, onClick: () -> Unit) {
                 Text(email.ifBlank { "أضف بريدك الإلكتروني" }, color = Muted, fontSize = 11.sp)
             }
             Text("تعديل", color = Teal, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+
+@Composable
+private fun EmergencyHistoryList(items: List<EmergencyEntity>) {
+    if (items.isEmpty()) {
+        Surface(color = White, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(25.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("◎", color = Teal, fontSize = 30.sp)
+                Text("لا توجد بلاغات محفوظة بعد", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("ستظهر هنا البلاغات التي ينشئها هذا الهاتف أو يستقبلها عبر الشبكة.", color = Muted, fontSize = 11.sp, textAlign = TextAlign.Center, lineHeight = 18.sp)
+            }
+        }
+    } else {
+        val formatter = remember { SimpleDateFormat("dd MMM yyyy • HH:mm", Locale("ar")) }
+        items.forEach { item ->
+            val kindLabel = when (item.kind) {
+                "POSSIBLE_FALL" -> "اكتشاف سقوط محتمل"
+                "MANUAL_SOS" -> "استغاثة يدوية"
+                "VOICE_DISTRESS" -> "استغاثة صوتية"
+                else -> "بلاغ طوارئ"
+            }
+            val isActive = item.status == "ACTIVE"
+            Surface(color = White, shape = RoundedCornerShape(19.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(kindLabel, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        StatusPill(if (isActive) "نشط" else item.status, isActive)
+                    }
+                    Text(formatter.format(Date(item.createdAtEpochMs)), color = Muted, fontSize = 10.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("عدد القفزات: ${item.hopCount}", color = Blue, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                        Text(if (item.latitude != null && item.longitude != null) "الموقع محفوظ" else "لا يوجد موقع", color = Muted, fontSize = 10.sp)
+                    }
+                    Text("معرّف البلاغ: ${item.sosId.take(18)}", color = Muted, fontSize = 9.sp)
+                }
+            }
         }
     }
 }
