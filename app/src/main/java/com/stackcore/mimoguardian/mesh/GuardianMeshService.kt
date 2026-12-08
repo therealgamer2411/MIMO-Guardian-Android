@@ -38,6 +38,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private var pendingFallJob: Job? = null
     private var relayRetryJob: Job? = null
     private var locationTracker: GuardianLocationTracker? = null
+    private var locationTrackingStarted = false
     private var activeIncident: EmergencyPacket? = null
 
     override fun onCreate() {
@@ -152,9 +153,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             delay(FALL_CONFIRMATION_WINDOW_MS)
             if (!isActive || !::router.isInitialized) return@launch
             val now = System.currentTimeMillis()
+            val initialLocation = prepareInitialLocation()
             val packet = EmergencyPacketFactory(
                 EmergencyEnvelopeAuthenticator(GuardianCrypto())
-            ).possibleFall(now)
+            ).possibleFall(now, initialLocation)
             val published = router.publish(packet, now)
             if (published) {
                 activeIncident = packet
@@ -174,7 +176,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         serviceScope.launch {
             if (!::router.isInitialized) return@launch
             val now = System.currentTimeMillis()
-            val packet = EmergencyPacketFactory(EmergencyEnvelopeAuthenticator(GuardianCrypto())).manualSos(now)
+            val initialLocation = prepareInitialLocation()
+            val packet = EmergencyPacketFactory(EmergencyEnvelopeAuthenticator(GuardianCrypto())).manualSos(now, initialLocation)
             val published = router.publish(packet, now)
             if (published) {
                 activeIncident = packet
@@ -213,6 +216,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                     activeIncident = resolved
                     locationTracker?.stop()
                     locationTracker = null
+                    locationTrackingStarted = false
                     updateServiceNotification("تم إنهاء الاستغاثة وإرسال تحديث الحالة إلى الشبكة")
                 } else updateServiceNotification("لم يتم إرسال تحديث إنهاء الاستغاثة")
             } catch (error: Exception) {
@@ -221,10 +225,15 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         }
     }
 
-    private fun startIncidentLocationTracking() {
-        if (locationTracker != null) return
-        promoteToLocationForeground()
-        locationTracker = GuardianLocationTracker(applicationContext, onLocation = { fix ->
+    /** Create the location source before SOS publication so its fresh cached fix can
+     * be included in the very first signed emergency snapshot. */
+    private fun prepareInitialLocation(): LocationFix? {
+        val tracker = locationTracker ?: createLocationTracker().also { locationTracker = it }
+        return tracker.bestEffortLastKnownFix()
+    }
+
+    private fun createLocationTracker(): GuardianLocationTracker =
+        GuardianLocationTracker(applicationContext, onLocation = { fix ->
             serviceScope.launch {
                 val current = activeIncident ?: return@launch
                 if (!::router.isInitialized || current.status != EmergencyStatus.ACTIVE) return@launch
@@ -241,7 +250,14 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             }
         }, onUnavailable = {
             updateServiceNotification("الموقع غير متاح حاليًا — ستظل الاستغاثة تعمل دون تحديث موقع جديد")
-        }).also { tracker -> if (!tracker.start()) locationTracker = null }
+        })
+
+    private fun startIncidentLocationTracking() {
+        if (locationTrackingStarted) return
+        val tracker = locationTracker ?: createLocationTracker().also { locationTracker = it }
+        promoteToLocationForeground()
+        locationTrackingStarted = tracker.start()
+        if (!locationTrackingStarted) locationTracker = null
     }
 
     /**
@@ -266,6 +282,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private fun stopIncidentLocationTracking() {
         locationTracker?.stop()
         locationTracker = null
+        locationTrackingStarted = false
         activeIncident = null
     }
 
