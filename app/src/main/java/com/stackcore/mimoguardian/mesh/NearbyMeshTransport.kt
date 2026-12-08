@@ -3,7 +3,6 @@ package com.stackcore.mimoguardian.mesh
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.content.Context
-import android.net.wifi.WifiManager
 import com.stackcore.mimoguardian.platform.GuardianPermissionPolicy
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.ConnectionInfo
@@ -41,6 +40,9 @@ class NearbyMeshTransport(
     private val client: ConnectionsClient = Nearby.getConnectionsClient(appContext)
     private val connectedEndpoints = linkedSetOf<String>()
     private val pendingEndpoints = linkedSetOf<String>()
+    @Volatile private var started = false
+    @Volatile private var starting = false
+    @Volatile private var startGeneration = 0
     private val strategy = Strategy.P2P_CLUSTER
     private val serviceId = context.applicationContext.packageName + ".guardian.mesh.v1"
 
@@ -108,15 +110,65 @@ class NearbyMeshTransport(
     fun start() {
         val missing = GuardianPermissionPolicy.missing(appContext, GuardianPermissionPolicy.meshPermissions())
         if (missing.isNotEmpty()) {
+            started = false
             listener.onTransportError("Missing runtime permissions: ${missing.joinToString()}")
             return
         }
-        val bluetoothOn = appContext.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
-        val wifiOn = appContext.getSystemService(WifiManager::class.java)?.isWifiEnabled == true
-        if (!bluetoothOn || !wifiOn) {
-            listener.onTransportError("Turn on Bluetooth and Wi-Fi in Android settings, then retry. Guardian will not enable radios automatically.")
+        val bluetoothOn = runCatching {
+            appContext.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+        }.getOrDefault(false)
+        // Nearby Connections can negotiate its own available transports. Requiring the
+        // Wi-Fi toggle to be ON unnecessarily blocks Bluetooth-based discovery on many phones.
+        if (!bluetoothOn) {
+            synchronized(this) {
+                startGeneration += 1
+                started = false
+                starting = false
+            }
+            client.stopAdvertising()
+            client.stopDiscovery()
+            client.stopAllEndpoints()
+            synchronized(connectedEndpoints) {
+                connectedEndpoints.clear()
+                pendingEndpoints.clear()
+            }
+            listener.onTransportError("البلوتوث متوقف — سيُعاد تشغيل اكتشاف الأجهزة تلقائيًا عند تفعيله")
             return
         }
+        val attemptGeneration = synchronized(this) {
+            if (started || starting) return
+            starting = true
+            startGeneration += 1
+            startGeneration
+        }
+
+        var completedStarts = 0
+        fun markStartSucceeded() {
+            synchronized(this) {
+                if (startGeneration != attemptGeneration) return@synchronized
+                completedStarts += 1
+                if (completedStarts == 2) {
+                    starting = false
+                    started = true
+                }
+            }
+        }
+        fun markStartFailed(operation: String, error: Exception) {
+            val isCurrentAttempt = synchronized(this) {
+                if (startGeneration != attemptGeneration) false
+                else {
+                    starting = false
+                    started = false
+                    startGeneration += 1
+                    true
+                }
+            }
+            if (!isCurrentAttempt) return
+            client.stopAdvertising()
+            client.stopDiscovery()
+            reportFailure(operation, error)
+        }
+
         client.startAdvertising(
             endpointName,
             serviceId,
@@ -124,7 +176,11 @@ class NearbyMeshTransport(
             com.google.android.gms.nearby.connection.AdvertisingOptions.Builder()
                 .setStrategy(strategy)
                 .build()
-        ).addOnFailureListener { reportFailure("Start advertising", it) }
+        ).addOnSuccessListener {
+            markStartSucceeded()
+        }.addOnFailureListener {
+            markStartFailed("تعذر بدء إعلان الجهاز", it)
+        }
 
         client.startDiscovery(
             serviceId,
@@ -132,8 +188,14 @@ class NearbyMeshTransport(
             com.google.android.gms.nearby.connection.DiscoveryOptions.Builder()
                 .setStrategy(strategy)
                 .build()
-        ).addOnFailureListener { reportFailure("Start discovery", it) }
+        ).addOnSuccessListener {
+            markStartSucceeded()
+        }.addOnFailureListener {
+            markStartFailed("تعذر بدء البحث عن الأجهزة", it)
+        }
     }
+
+    fun connectedPeerCount(): Int = synchronized(connectedEndpoints) { connectedEndpoints.size }
 
     fun sendTo(endpointId: String, bytes: ByteArray) {
         require(bytes.size <= 72 * 1024) { "Mesh payload exceeds 72 KiB limit" }
@@ -152,6 +214,11 @@ class NearbyMeshTransport(
     }
 
     fun stop() {
+        synchronized(this) {
+            startGeneration += 1
+            started = false
+            starting = false
+        }
         client.stopAdvertising()
         client.stopDiscovery()
         client.stopAllEndpoints()

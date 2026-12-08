@@ -13,6 +13,9 @@ class EmergencyPacketFactory(private val authenticator: EmergencyEnvelopeAuthent
         lifetimeMs: Long = DEFAULT_LIFETIME_MS
     ): EmergencyPacket = createEmergency(EmergencyKind.MANUAL_SOS, nowEpochMs, location, lifetimeMs)
 
+    fun voiceDistress(nowEpochMs: Long, location: LocationFix? = null, lifetimeMs: Long = DEFAULT_LIFETIME_MS): EmergencyPacket =
+        createEmergency(EmergencyKind.VOICE_DISTRESS, nowEpochMs, location, lifetimeMs)
+
     private fun createEmergency(kind: EmergencyKind, nowEpochMs: Long, location: LocationFix?, lifetimeMs: Long): EmergencyPacket {
         require(lifetimeMs in MIN_LIFETIME_MS..MAX_LIFETIME_MS)
         return EmergencyPacket(

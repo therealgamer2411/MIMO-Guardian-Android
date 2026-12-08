@@ -57,3 +57,21 @@ Record: test ID, device model, Android version, build commit, expected result, a
 - Nearby Connections requires compatible Google Play services and supported radios.
 - Bluetooth/Wi-Fi availability and peer range vary by device and environment.
 - A successful local relay test does not prove nationwide reachability or guaranteed delivery.
+
+
+### F. Foreground service and background recovery
+1. Start Mesh and enable fall monitoring from the app.
+2. Confirm the persistent MIMO Guardian foreground notification is visible.
+3. Press Home and leave the app in the background for at least 15 minutes; do not swipe it away during this first pass.
+4. Lock the screen and verify the notification remains visible.
+5. Reopen the app and compare the dashboard's Mesh, fall-monitor and peer-count state with the notification and the other test phone.
+6. Toggle Bluetooth off and on from Android Quick Settings. Verify the service reports loss of transport and retries discovery after Bluetooth is restored.
+7. Repeat with Wi-Fi disabled and restored.
+8. If the device offers a vendor battery-optimization setting, repeat once with the app unrestricted and once with the default restriction; record the difference.
+9. As a separate recovery test, use Android Settings > Apps > MIMO Guardian > Force stop. Record that Android force-stop is an explicit user stop and that automatic restart is not expected until the user opens the app again.
+10. If Android independently kills the process without a force-stop, observe whether START_STICKY recreates the foreground service and restores the saved fall-monitor preference. Record this separately from force-stop.
+
+Expected interpretation:
+- A persistent foreground notification demonstrates that the user-started service is active; it does not prove continuous execution under every OEM battery policy.
+- Bluetooth/Wi-Fi radio state, Nearby Connections availability, and peer count are separate signals. "Service active" must never be interpreted as "another phone connected".
+- Android force-stop, device shutdown, missing permissions, and vendor-specific background restrictions can interrupt operation.
