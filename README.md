@@ -47,3 +47,7 @@ MIMO Guardian هو تطبيق Android أصلي مبني بلغة Kotlin وJetpac
 ## الملكية
 
 Copyright © Mohamed Abdallah. All rights reserved.
+
+## Android onboarding update
+
+The `.mimo` first-run setup validates the profile, device permissions and location readiness, and securely enrolls a voiceprint when one is not already present. Manual SOS and fall detection remain independent of voice enrollment.
