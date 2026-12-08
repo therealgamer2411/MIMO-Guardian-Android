@@ -100,6 +100,7 @@ private fun GuardianApplicationUi() {
     ) { grants ->
         if (grants.values.all { it }) {
             ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
+            showMedic = true
         }
     }
     val fallPermissionLauncher = rememberLauncherForActivityResult(
@@ -211,8 +212,10 @@ private fun GuardianApplicationUi() {
                                 onClick = {
                                     val required = (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct().toTypedArray()
                                     val missing = GuardianPermissionPolicy.missing(context, required)
-                                    if (missing.isEmpty()) ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
-                                    else manualSosLauncher.launch(missing.toTypedArray())
+                                    if (missing.isEmpty()) {
+                                        ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
+                                        showMedic = true
+                                    } else manualSosLauncher.launch(missing.toTypedArray())
                                 },
                                 modifier = Modifier.fillMaxWidth().height(58.dp),
                                 shape = RoundedCornerShape(16.dp),
