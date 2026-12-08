@@ -3,6 +3,7 @@ package com.stackcore.mimoguardian.mesh
 import com.stackcore.mimoguardian.data.EmergencyRepository
 import com.stackcore.mimoguardian.security.AuthenticatedEmergencyEnvelope
 import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
+import kotlinx.coroutines.CancellationException
 
 /**
  * Application-level store-and-forward router.
@@ -57,6 +58,8 @@ class EmergencyMeshRouter(
             repository.updateRelayEnvelope(forwardedPacket, forwardedBytes)
             broadcast(forwardedBytes)
             true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             onRejected(error.message ?: "Invalid emergency envelope")
             false
@@ -71,6 +74,8 @@ class EmergencyMeshRouter(
             try {
                 authenticator.open(authenticator.decode(bytes))
                 broadcast(bytes)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 onRejected(error.message ?: "Stored relay frame failed validation")
             }
