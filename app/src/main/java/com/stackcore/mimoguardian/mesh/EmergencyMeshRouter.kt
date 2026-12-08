@@ -37,18 +37,12 @@ class EmergencyMeshRouter(
                 return false
             }
             if (result.firstAlert) onFirstAlert(incomingPacket)
-            if (!result.changed) return false
+            if (!result.changed) return true
 
             val stored = repository.getStoredEnvelope(incomingPacket.sosId) ?: return false
             val storedBytes = stored.signedEnvelopeBytes ?: return false
             val latestEnvelope = authenticator.decode(storedBytes)
-            val latestSignedPacket = authenticator.open(latestEnvelope)
-            val routeAdjusted = latestEnvelope.copy(
-                packetBytes = EmergencyWireCodec.encode(
-                    latestSignedPacket.copy(hopCount = stored.packet.hopCount)
-                )
-            )
-            val forwarded = authenticator.forward(routeAdjusted, nowEpochMs) ?: return false
+            val forwarded = authenticator.forward(latestEnvelope, nowEpochMs) ?: return false
             val forwardedPacket = authenticator.open(forwarded)
             val forwardedBytes = authenticator.encode(forwarded)
             repository.updateRelayEnvelope(forwardedPacket, forwardedBytes)
@@ -69,13 +63,10 @@ class EmergencyMeshRouter(
             try {
                 val decoded = authenticator.decode(bytes)
                 val signedPacket = authenticator.open(decoded)
-                val replayFrame = decoded.copy(
-                    packetBytes = EmergencyWireCodec.encode(
-                        signedPacket.copy(hopCount = maxOf(signedPacket.hopCount, stored.packet.hopCount))
-                    )
-                )
-                authenticator.open(replayFrame)
-                broadcast(authenticator.encode(replayFrame))
+                require(signedPacket.hopCount == stored.packet.hopCount) {
+                    "Stored packet and authenticated route hop count disagree"
+                }
+                broadcast(authenticator.encode(decoded))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
