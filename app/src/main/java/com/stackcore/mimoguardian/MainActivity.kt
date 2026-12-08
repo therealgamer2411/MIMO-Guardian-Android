@@ -71,6 +71,15 @@ private fun GuardianApplicationUi() {
         context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
     }.getOrDefault(false)
 
+    val enableBluetoothLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        bluetoothEnabled = adapterEnabled()
+        if (result.resultCode == android.app.Activity.RESULT_OK && bluetoothEnabled) {
+            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_START))
+            relayEnabled = true
+        }
+    }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
@@ -80,15 +89,6 @@ private fun GuardianApplicationUi() {
                 ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_START))
                 relayEnabled = true
             }
-        }
-    }
-    val enableBluetoothLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        bluetoothEnabled = adapterEnabled()
-        if (result.resultCode == android.app.Activity.RESULT_OK && bluetoothEnabled) {
-            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_START))
-            relayEnabled = true
         }
     }
     val manualSosLauncher = rememberLauncherForActivityResult(
