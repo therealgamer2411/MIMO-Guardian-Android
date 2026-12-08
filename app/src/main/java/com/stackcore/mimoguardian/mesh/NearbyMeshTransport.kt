@@ -1,6 +1,10 @@
 package com.stackcore.mimoguardian.mesh
 
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.net.wifi.WifiManager
+import com.stackcore.mimoguardian.platform.GuardianPermissionPolicy
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.ConnectionInfo
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
@@ -33,7 +37,8 @@ class NearbyMeshTransport(
         fun onTransportError(message: String)
     }
 
-    private val client: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val client: ConnectionsClient = Nearby.getConnectionsClient(appContext)
     private val connectedEndpoints = linkedSetOf<String>()
     private val strategy = Strategy.P2P_CLUSTER
     private val serviceId = context.applicationContext.packageName + ".guardian.mesh.v1"
@@ -79,7 +84,19 @@ class NearbyMeshTransport(
         override fun onEndpointLost(endpointId: String) = Unit
     }
 
+    @SuppressLint("MissingPermission")
     fun start() {
+        val missing = GuardianPermissionPolicy.missing(appContext, GuardianPermissionPolicy.meshPermissions())
+        if (missing.isNotEmpty()) {
+            listener.onTransportError("Missing runtime permissions: ${missing.joinToString()}")
+            return
+        }
+        val bluetoothOn = appContext.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+        val wifiOn = appContext.getSystemService(WifiManager::class.java)?.isWifiEnabled == true
+        if (!bluetoothOn || !wifiOn) {
+            listener.onTransportError("Turn on Bluetooth and Wi-Fi in Android settings, then retry. Guardian will not enable radios automatically.")
+            return
+        }
         client.startAdvertising(
             endpointName,
             serviceId,
