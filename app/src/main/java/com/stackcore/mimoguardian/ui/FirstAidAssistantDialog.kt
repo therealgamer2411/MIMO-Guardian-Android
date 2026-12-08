@@ -1,6 +1,5 @@
 package com.stackcore.mimoguardian.ui
 
-import android.content.Context
 import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -88,7 +87,7 @@ private fun OfflineFirstAid(tts: TextToSpeech?, ttsReady: Boolean) {
         "ابقَ مع المصاب، وشارك موقعك مع خدمات الطوارئ وشخص موثوق."
     )
     Column(
-        Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().heightIn(max = 680.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("إرشادات محلية تعمل دون إنترنت", style = MaterialTheme.typography.titleMedium)
