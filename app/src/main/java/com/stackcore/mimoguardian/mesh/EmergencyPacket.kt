@@ -82,7 +82,7 @@ object EmergencyPacketMerger {
             current.maxHops != incoming.maxHops
         ) return Result(current, false, false, "incident identity mismatch")
 
-        val nextHopCount = maxOf(current.hopCount, incoming.hopCount)
+        val nextHopCount = minOf(current.hopCount, incoming.hopCount)
         val incomingIsNewer = incoming.revision > current.revision
 
         if (incomingIsNewer) {
