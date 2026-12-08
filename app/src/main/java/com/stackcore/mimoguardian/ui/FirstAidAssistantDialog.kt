@@ -20,10 +20,12 @@ fun FirstAidAssistantDialog(onDismiss: () -> Unit) {
     var ttsReady by remember { mutableStateOf(false) }
 
     DisposableEffect(context) {
-        val engine = TextToSpeech(context) { status ->
+        lateinit var engine: TextToSpeech
+        engine = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val result = engineLanguage(engine = tts)
-                ttsReady = result
+                val languageResult = engine.setLanguage(Locale("ar", "EG"))
+                ttsReady = languageResult != TextToSpeech.LANG_MISSING_DATA &&
+                    languageResult != TextToSpeech.LANG_NOT_SUPPORTED
             }
         }
         tts = engine
@@ -105,8 +107,3 @@ private fun OfflineFirstAid(tts: TextToSpeech?, ttsReady: Boolean) {
     }
 }
 
-private fun engineLanguage(engine: TextToSpeech?): Boolean {
-    if (engine == null) return false
-    val result = engine.setLanguage(Locale("ar", "EG"))
-    return result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
-}
