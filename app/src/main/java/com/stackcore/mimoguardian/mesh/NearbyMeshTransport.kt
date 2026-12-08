@@ -42,6 +42,7 @@ class NearbyMeshTransport(
     private val pendingEndpoints = linkedSetOf<String>()
     @Volatile private var started = false
     @Volatile private var starting = false
+    @Volatile private var startGeneration = 0
     private val strategy = Strategy.P2P_CLUSTER
     private val serviceId = context.applicationContext.packageName + ".guardian.mesh.v1"
 
@@ -120,6 +121,7 @@ class NearbyMeshTransport(
         // Wi-Fi toggle to be ON unnecessarily blocks Bluetooth-based discovery on many phones.
         if (!bluetoothOn) {
             synchronized(this) {
+                startGeneration += 1
                 started = false
                 starting = false
             }
@@ -133,14 +135,17 @@ class NearbyMeshTransport(
             listener.onTransportError("البلوتوث متوقف — سيُعاد تشغيل اكتشاف الأجهزة تلقائيًا عند تفعيله")
             return
         }
-        synchronized(this) {
+        val attemptGeneration = synchronized(this) {
             if (started || starting) return
             starting = true
+            startGeneration += 1
+            startGeneration
         }
 
         var completedStarts = 0
         fun markStartSucceeded() {
             synchronized(this) {
+                if (startGeneration != attemptGeneration) return@synchronized
                 completedStarts += 1
                 if (completedStarts == 2) {
                     starting = false
@@ -149,10 +154,16 @@ class NearbyMeshTransport(
             }
         }
         fun markStartFailed(operation: String, error: Exception) {
-            synchronized(this) {
-                starting = false
-                started = false
+            val isCurrentAttempt = synchronized(this) {
+                if (startGeneration != attemptGeneration) false
+                else {
+                    starting = false
+                    started = false
+                    startGeneration += 1
+                    true
+                }
             }
+            if (!isCurrentAttempt) return
             client.stopAdvertising()
             client.stopDiscovery()
             reportFailure(operation, error)
@@ -203,8 +214,11 @@ class NearbyMeshTransport(
     }
 
     fun stop() {
-        started = false
-        starting = false
+        synchronized(this) {
+            startGeneration += 1
+            started = false
+            starting = false
+        }
         client.stopAdvertising()
         client.stopDiscovery()
         client.stopAllEndpoints()
