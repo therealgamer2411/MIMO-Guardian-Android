@@ -66,6 +66,8 @@ private fun GuardianApplicationUi() {
     var showProfile by remember { mutableStateOf(false) }
     var showDemo by remember { mutableStateOf(false) }
     var showMedic by remember { mutableStateOf(false) }
+    var voiceEnabled by remember { mutableStateOf(false) }
+    var voiceEnrolled by remember { mutableStateOf(com.stackcore.mimoguardian.voice.VoiceBiometricStore(context).hasProfile()) }
     var activeTab by remember { mutableStateOf("الرئيسية") }
     val profileStore = remember { GuardianProfileStore(context) }
     var profileName by remember { mutableStateOf(profileStore.read().displayName) }
@@ -103,6 +105,12 @@ private fun GuardianApplicationUi() {
             showMedic = true
         }
     }
+    val voicePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENROLL_VOICE))
+        else serviceStatus = "لم يتم منح إذن الميكروفون"
+    }
     val fallPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
@@ -119,6 +127,8 @@ private fun GuardianApplicationUi() {
             val runtime = context.getSharedPreferences(GuardianMeshService.RUNTIME_PREFS, android.content.Context.MODE_PRIVATE)
             relayEnabled = runtime.getBoolean(GuardianMeshService.KEY_MESH_ENABLED, false)
             fallEnabled = runtime.getBoolean(GuardianMeshService.KEY_FALL_ENABLED, false)
+            voiceEnabled = runtime.getBoolean(GuardianMeshService.KEY_VOICE_ENABLED, false)
+            voiceEnrolled = com.stackcore.mimoguardian.voice.VoiceBiometricStore(context).hasProfile()
             connectedPeerCount = runtime.getInt(GuardianMeshService.KEY_PEER_COUNT, 0)
             serviceStatus = runtime.getString(GuardianMeshService.KEY_LAST_STATUS, "لم تبدأ الخدمة") ?: "لم تبدأ الخدمة"
             delay(1500)
@@ -304,6 +314,37 @@ private fun GuardianApplicationUi() {
                                     enabled = fallEnabled, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)
                                 ) { Text("إيقاف", fontSize = 12.sp) }
                             }
+                        }
+                    }
+
+                    Surface(color = White, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("OWNER VOICE GUARD", color = Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                    Text("استغاثة صوتية ببصمة صاحب الحساب", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                }
+                                StatusPill(if (voiceEnabled) "يستمع" else if (voiceEnrolled) "البصمة مسجلة" else "غير مسجل", voiceEnabled || voiceEnrolled)
+                            }
+                            Text("استماع محلي دون إنترنت، ثم التعرف على عبارة الاستغاثة والتحقق من بصمة المتحدث قبل إنشاء البلاغ. لا يتم رفع الصوت أو البصمة إلى الخادم.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+                            Button(onClick = {
+                                if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                                    ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENROLL_VOICE))
+                                else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                            }, enabled = !voiceEnabled, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                                Text(if (voiceEnrolled) "إعادة تسجيل بصمة الصوت" else "تسجيل صوت صاحب الحساب")
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(onClick = {
+                                    if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                                        ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_VOICE))
+                                    else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                }, enabled = voiceEnrolled && !voiceEnabled, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("تشغيل المراقبة") }
+                                OutlinedButton(onClick = {
+                                    context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_VOICE)); voiceEnabled = false
+                                }, enabled = voiceEnabled, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) { Text("إيقاف") }
+                            }
+                            Text("دقة النموذج العربي وحدّ مطابقة الصوت يحتاجان معايرة على الهاتف. بصمة الصوت لا تمنع وحدها التسجيلات المعاد تشغيلها أو تقليد الصوت.", color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
                         }
                     }
 

@@ -21,6 +21,8 @@ import com.stackcore.mimoguardian.security.GuardianCrypto
 import com.stackcore.mimoguardian.sensor.GuardianSensorMonitor
 import com.stackcore.mimoguardian.sensor.PossibleFallCandidate
 import com.stackcore.mimoguardian.platform.GuardianLocationTracker
+import com.stackcore.mimoguardian.voice.VoiceDistressEngine
+import com.stackcore.mimoguardian.voice.VoiceModelInstaller
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +44,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private var locationTracker: GuardianLocationTracker? = null
     private var locationTrackingStarted = false
     private var activeIncident: EmergencyPacket? = null
+    private var voiceEngine: VoiceDistressEngine? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -53,6 +56,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopFallMonitoring()
+                stopVoicePipeline()
                 stopIncidentLocationTracking()
                 stopTransport()
                 runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, false).putBoolean(KEY_FALL_ENABLED, false).putInt(KEY_PEER_COUNT, 0).apply()
@@ -64,6 +68,9 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             ACTION_MANUAL_SOS -> publishManualSos()
             ACTION_RESOLVE_INCIDENT -> resolveActiveIncident()
             ACTION_DISABLE_FALL -> stopFallMonitoring()
+            ACTION_ENROLL_VOICE -> startVoicePipeline(true)
+            ACTION_ENABLE_VOICE -> startVoicePipeline(false)
+            ACTION_DISABLE_VOICE -> stopVoicePipeline()
             ACTION_ENABLE_FALL -> {
                 startRelay()
                 startFallMonitoring()
@@ -192,6 +199,62 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 else "تعذر إنشاء استغاثة السقوط — تحقق من حالة الشبكة"
             )
             pendingFallJob = null
+        }
+    }
+
+    private fun startVoicePipeline(enroll: Boolean) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            updateServiceNotification("يلزم منح إذن الميكروفون من واجهة التطبيق أولًا")
+            return
+        }
+        startRelay()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            startForeground(SERVICE_NOTIFICATION_ID, serviceNotification("تهيئة المراقبة الصوتية المحلية"),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        }
+        voiceEngine?.stop()
+        voiceEngine = VoiceDistressEngine(applicationContext,
+            onStatus = { updateServiceNotification(it) },
+            onEnrolled = {
+                runtimePrefs().edit().putBoolean(KEY_VOICE_ENROLLED, true).putBoolean(KEY_VOICE_ENABLED, false).apply()
+                updateServiceNotification("اكتمل تسجيل بصمة صوت صاحب الحساب وتخزينها مشفرة على الهاتف. شغّل المراقبة عند الاستعداد.")
+            },
+            onOwnerDistress = { phrase, score ->
+                updateServiceNotification("تم التحقق من بصمة صاحب الحساب وعبارة الاستغاثة — جارٍ إنشاء البلاغ")
+                publishVoiceDistress(phrase, score)
+            })
+        serviceScope.launch {
+            try {
+                val models = VoiceModelInstaller(applicationContext).ensureInstalled { updateServiceNotification(it) }
+                voiceEngine?.start(models.speechModelPath, models.speakerModelPath, enroll)
+                runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, !enroll).apply()
+            } catch (error: Exception) {
+                runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, false).apply()
+                updateServiceNotification("تعذر تجهيز الصوت المحلي: ${error.message ?: "خطأ غير معروف"}")
+            }
+        }
+    }
+
+    private fun stopVoicePipeline() {
+        voiceEngine?.stop()
+        voiceEngine = null
+        runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, false).apply()
+        updateServiceNotification("تم إيقاف المراقبة الصوتية")
+    }
+
+    private fun publishVoiceDistress(phrase: String, score: Float) {
+        if (!::router.isInitialized) startRelay()
+        serviceScope.launch {
+            if (!::router.isInitialized) return@launch
+            val now = System.currentTimeMillis()
+            val initialLocation = prepareInitialLocation()
+            val packet = EmergencyPacketFactory(EmergencyEnvelopeAuthenticator(GuardianCrypto())).voiceDistress(now, initialLocation)
+            if (router.publish(packet, now)) {
+                activeIncident = packet
+                startIncidentLocationTracking()
+                dispatchCloudReport(packet, "Owner voice biometric matched locally (score ${"%.3f".format(score)}). Recognized distress phrase: $phrase. No raw audio or voice vector was uploaded.")
+                updateServiceNotification("تم إنشاء بلاغ استغاثة صوتي موثّق محليًا — جارٍ تمريره عبر Mesh")
+            } else updateServiceNotification("تعذر إنشاء بلاغ الاستغاثة الصوتي")
         }
     }
 
@@ -478,6 +541,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
 
     override fun onDestroy() {
         stopFallMonitoring()
+        stopVoicePipeline()
         stopIncidentLocationTracking()
         stopTransport()
         serviceScope.cancel()
@@ -493,10 +557,15 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         const val ACTION_DISABLE_FALL = "com.stackcore.mimoguardian.mesh.DISABLE_FALL"
         const val ACTION_CANCEL_FALL = "com.stackcore.mimoguardian.mesh.CANCEL_FALL"
         const val ACTION_MANUAL_SOS = "com.stackcore.mimoguardian.mesh.MANUAL_SOS"
+        const val ACTION_ENROLL_VOICE = "com.stackcore.mimoguardian.mesh.ENROLL_VOICE"
+        const val ACTION_ENABLE_VOICE = "com.stackcore.mimoguardian.mesh.ENABLE_VOICE"
+        const val ACTION_DISABLE_VOICE = "com.stackcore.mimoguardian.mesh.DISABLE_VOICE"
         const val ACTION_RESOLVE_INCIDENT = "com.stackcore.mimoguardian.mesh.RESOLVE_INCIDENT"
         const val RUNTIME_PREFS = "guardian_runtime_status"
         const val KEY_MESH_ENABLED = "mesh_enabled"
         const val KEY_FALL_ENABLED = "fall_enabled"
+        const val KEY_VOICE_ENABLED = "voice_enabled"
+        const val KEY_VOICE_ENROLLED = "voice_enrolled"
         const val KEY_PEER_COUNT = "peer_count"
         const val KEY_LAST_STATUS = "last_status"
         private const val SERVICE_CHANNEL = "guardian_mesh_service"
