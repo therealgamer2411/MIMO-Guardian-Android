@@ -55,3 +55,8 @@ Stack Core Systems — Media First
 ## الملكية
 
 Copyright © Mohamed Abdallah and Stack Core Systems / Media First.
+
+
+## MIMO AI Medic
+
+The Android app includes an online ElevenLabs voice assistant and offline, locally stored first-aid guidance. SOS dispatch remains independent from the assistant session.
