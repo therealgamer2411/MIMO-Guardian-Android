@@ -11,7 +11,7 @@ class GuardianIntelligenceEngineTest {
         assertEquals(4.0,average.add(8.0),0.001)
         val median=MedianFilter(3)
         median.add(100.0); median.add(2.0)
-        assertEquals(100.0,median.add(3.0),0.001)
+        assertEquals(3.0,median.add(3.0),0.001)
     }
     @Test fun ordinaryMotionDoesNotConfirmEmergency() {
         val engine=GuardianIntelligenceEngine()
