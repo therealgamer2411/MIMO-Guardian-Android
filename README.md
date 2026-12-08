@@ -1,32 +1,41 @@
 # MIMO Guardian — Android
 
-**An Android-native safety and emergency-relay application by Stack Core Systems / Media First.**
+**Android-native emergency awareness and offline relay application**  
+Stack Core Systems / Media First
 
-This repository is the independent Kotlin implementation. The original hackathon repository remains separate and is not modified by work here.
+This repository is the independent Kotlin implementation. The original hackathon repository is separate and remains untouched.
 
-## Development status
+## Current implementation
 
-This is an early engineering foundation, not a finished or safety-validated emergency service.
+- Kotlin + Jetpack Compose Android app shell.
+- Room database for durable emergency inbox and relay queue.
+- Versioned incident packets with stable SOS identity, expiry, revisioned status and timestamped location sequence.
+- Deterministic merge rules: stale locations and stale status revisions cannot overwrite newer state.
+- Android Keystore EC signing identity and RSA-OAEP / AES-256-GCM recipient-encryption primitives.
+- Origin-signed emergency envelope with key fingerprint binding and mutable bounded hop count.
+- Google Nearby Connections peer discovery and byte transport, using the offline-capable P2P Cluster strategy.
+- Application-level multi-hop store-and-forward router with deduplication, expiry, hop budget and replay of persisted outgoing frames.
+- User-started connected-device foreground service; relay continues without asking each receiving phone owner to accept or press a button.
+- Informational Arabic emergency notification when a new incident is received.
 
-- Kotlin + Jetpack Compose application shell
-- Emergency packet model with stable incident identity, expiry and hop limits
-- Initial in-memory deduplication and location-update ordering
-- GitHub Actions build and unit-test workflow
+## Run
 
-## Build
+Open the repository in Android Studio or run the GitHub Actions workflow:
 
-The CI workflow uses JDK 17 and Gradle 8.9:
+- Workflow: [Android build](.github/workflows/android-build.yml)
+- CI builds a debug APK and runs JVM unit tests.
+- The APK is uploaded as the `mimo-guardian-debug-apk` workflow artifact.
 
-```bash
-gradle --no-daemon :app:assembleDebug
-gradle --no-daemon :app:testDebugUnitTest
-```
+## Current limitations — important
 
-## Safety and privacy
+This is an active development build, not a validated rescue or medical device.
 
-A nearby device may relay a minimal emergency envelope without requiring its owner to accept or manage the incident. Sensitive victim details must be encrypted for authorized recipients. Multi-hop routing, cryptographic verification, durable storage, Android background behavior and real-device testing remain implementation tasks.
-
-This software is not a medical device, does not guarantee detection or delivery, and must not be relied on as a substitute for emergency services.
+- Nearby Connections requires Google Play services, Bluetooth/Wi-Fi radios, and runtime permissions. It can provide nearby peer-to-peer communication without mobile internet, but does not guarantee a link or delivery.
+- Android's radio management behavior is changing; the app checks that Bluetooth and Wi-Fi are enabled and does not turn them on automatically.
+- The current signature verifies packet integrity and binds the origin ID to a public-key fingerprint. It does **not** prove the key belongs to a real person; verified contact/key enrollment and revocation are still required.
+- Recipient encryption primitives are implemented, but recipient-key exchange and contact trust management are not yet integrated into the app flow.
+- Sensor-based fall detection, live GPS updates, emergency creation UI, and full battery/background field validation remain unfinished.
+- Multi-hop forwarding is implemented at the application layer, but real multi-device tests are still required. A relay can be interrupted by Android force-stop, power loss, radio state, battery restrictions or device shutdown.
 
 ## Ownership
 
