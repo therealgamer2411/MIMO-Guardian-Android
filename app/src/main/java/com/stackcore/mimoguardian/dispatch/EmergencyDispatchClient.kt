@@ -25,13 +25,16 @@ class EmergencyDispatchClient {
         val location = packet.location?.let {
             "https://www.google.com/maps?q=${it.latitude},${it.longitude}"
         } ?: "GPS Unavailable"
-        val alert = when (packet.kind.name) {
-            "POSSIBLE_FALL" -> "سقوط محتمل"
-            "MANUAL_SOS" -> "استغاثة يدوية"
-            "VOICE_DISTRESS" -> "استغاثة صوتية"
-            else -> "حالة طوارئ"
+        val (eventType, alert) = when (packet.kind) {
+            com.stackcore.mimoguardian.mesh.EmergencyKind.POSSIBLE_FALL -> "possible_fall" to "سقوط محتمل"
+            com.stackcore.mimoguardian.mesh.EmergencyKind.MANUAL_SOS -> "manual_sos" to "استغاثة يدوية"
+            com.stackcore.mimoguardian.mesh.EmergencyKind.VOICE_DISTRESS -> "voice_distress" to "استغاثة صوتية"
+            else -> "other" to "حالة طوارئ"
         }
         val body = JSONObject()
+            .put("event_type", eventType)
+            .put("event_label", alert)
+            .put("created_at", packet.createdAtEpochMs)
             .put("alert", alert)
             .put("user", profile.displayName)
             .put("email", profile.email)

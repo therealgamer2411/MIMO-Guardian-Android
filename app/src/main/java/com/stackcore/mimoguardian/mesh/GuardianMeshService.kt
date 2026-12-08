@@ -180,6 +180,14 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         pendingFallJob = serviceScope.launch {
             delay(FALL_CONFIRMATION_WINDOW_MS)
             if (!isActive || !::router.isInitialized) return@launch
+            // Another SOS source may have fired during the fall countdown. Never create
+            // a second incident for the same emergency window.
+            if (activeIncident?.status == EmergencyStatus.ACTIVE) {
+                notificationManager.cancel(FALL_NOTIFICATION_ID)
+                pendingFallJob = null
+                updateServiceNotification("تم إلغاء تنبيه السقوط لأن هناك استغاثة نشطة بالفعل")
+                return@launch
+            }
             val now = System.currentTimeMillis()
             val initialLocation = prepareInitialLocation()
             // Do not route fall events through VoiceDistressEngine or biometric checks.
@@ -245,6 +253,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     private fun publishVoiceDistress(phrase: String, score: Float) {
+        cancelPendingFallForAnotherSos()
         if (!::router.isInitialized) startRelay()
         serviceScope.launch {
             if (!::router.isInitialized) return@launch
@@ -261,6 +270,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     private fun publishManualSos() {
+        cancelPendingFallForAnotherSos()
         startRelay()
         serviceScope.launch {
             if (!::router.isInitialized) return@launch
@@ -420,6 +430,12 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             .setOngoing(true)
             .build()
         notificationManager.notify(FALL_NOTIFICATION_ID, notification)
+    }
+
+    private fun cancelPendingFallForAnotherSos() {
+        pendingFallJob?.cancel()
+        pendingFallJob = null
+        notificationManager.cancel(FALL_NOTIFICATION_ID)
     }
 
     private fun cancelPendingFall() {
