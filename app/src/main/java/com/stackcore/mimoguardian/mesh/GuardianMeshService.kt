@@ -280,9 +280,9 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             updateServiceNotification("توجد استغاثة نشطة أو قيد الإنشاء؛ تم منع تكرار البلاغ")
             return
         }
-        if (!::router.isInitialized) startRelay()
         serviceScope.launch {
             try {
+            if (!::router.isInitialized) startRelay()
             if (!::router.isInitialized) return@launch
             val now = System.currentTimeMillis()
             val initialLocation = prepareInitialLocation()
@@ -305,9 +305,9 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             updateServiceNotification("توجد استغاثة نشطة أو قيد الإنشاء؛ تم منع تكرار البلاغ")
             return
         }
-        startRelay()
         serviceScope.launch {
             try {
+            if (!::router.isInitialized) startRelay()
             if (!::router.isInitialized) return@launch
             val now = System.currentTimeMillis()
             val initialLocation = prepareInitialLocation()
