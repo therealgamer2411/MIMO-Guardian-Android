@@ -25,15 +25,21 @@ class EmergencyPacketMergerTest {
         location = location
     )
 
-    @Test fun hopCountNeverDecreases() {
-        val current = packet(hopCount = 6)
-        val result = EmergencyPacketMerger.merge(current, packet(hopCount = 2), 200)
-        assertTrue(result.changed)
-        assertEquals(6, result.packet?.hopCount)
+    @Test fun shortestKnownRouteWinsAndLongerDuplicateIsIgnored() {
+        val current = packet(hopCount = 2)
+        val longer = EmergencyPacketMerger.merge(current, packet(hopCount = 5), 200)
+        assertFalse(longer.changed)
+        assertEquals(2, longer.packet?.hopCount)
+        val shorter = EmergencyPacketMerger.merge(current, packet(hopCount = 1), 200)
+        assertTrue(shorter.changed)
+        assertEquals(1, shorter.packet?.hopCount)
     }
 
-    @Test fun newerRevisionReplacesSnapshotAndIncreasesHopCount() {
-        val current = packet(location = LocationFix(25.0, 32.0, 15f, 100, 1))
+    @Test fun newerRevisionReplacesSnapshotAndKeepsShortestRoute() {
+        val current = packet(
+            hopCount = 2,
+            location = LocationFix(25.0, 32.0, 15f, 100, 1)
+        )
         val incoming = packet(
             revision = 1,
             hopCount = 3,
@@ -44,16 +50,16 @@ class EmergencyPacketMergerTest {
         assertTrue(result.changed)
         assertEquals(1L, result.packet?.revision)
         assertEquals(2L, result.packet?.location?.sequence)
-        assertEquals(3, result.packet?.hopCount)
+        assertEquals(2, result.packet?.hopCount)
     }
 
     @Test fun olderRevisionCannotReactivateCancelledIncident() {
-        val current = packet(revision = 4, hopCount = 4, status = EmergencyStatus.CANCELLED, updatedAt = 400)
-        val incoming = packet(revision = 2, hopCount = 2, status = EmergencyStatus.ACTIVE, updatedAt = 200)
+        val current = packet(revision = 4, hopCount = 1, status = EmergencyStatus.CANCELLED, updatedAt = 400)
+        val incoming = packet(revision = 2, hopCount = 4, status = EmergencyStatus.ACTIVE, updatedAt = 200)
         val result = EmergencyPacketMerger.merge(current, incoming, 500)
         assertFalse(result.changed)
         assertEquals(EmergencyStatus.CANCELLED, result.packet?.status)
-        assertEquals(4, result.packet?.hopCount)
+        assertEquals(1, result.packet?.hopCount)
     }
 
     @Test fun newerRevisionWithRegressingLocationIsRejected() {
