@@ -8,7 +8,7 @@ class GuardianIntelligenceEngineTest {
         val average=MovingAverage(3)
         assertEquals(2.0,average.add(2.0),0.001)
         average.add(4.0); average.add(6.0)
-        assertEquals(4.0,average.add(8.0),0.001)
+        assertEquals(6.0,average.add(8.0),0.001)
         val median=MedianFilter(3)
         median.add(100.0); median.add(2.0)
         assertEquals(3.0,median.add(3.0),0.001)
