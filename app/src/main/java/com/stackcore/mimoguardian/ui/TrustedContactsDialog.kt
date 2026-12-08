@@ -13,6 +13,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import com.stackcore.mimoguardian.GuardianApplication
@@ -87,6 +90,37 @@ fun TrustedContactsDialog(onDismiss: () -> Unit) {
                 HorizontalDivider()
                 Text("إضافة جهة اتصال")
                 Text("امسح رمز الطرف الآخر بأي قارئ QR وانسخ النص الناتج هنا. المسح وحده لا يمنح الثقة.")
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = {
+                        val options = GmsBarcodeScannerOptions.Builder()
+                            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                            .build()
+                        GmsBarcodeScanning.getClient(context, options).startScan()
+                            .addOnSuccessListener { barcode ->
+                                val scanned = barcode.rawValue.orEmpty()
+                                if (scanned.isNotBlank()) {
+                                    importText = scanned
+                                    try {
+                                        val payload = ContactPairingQrCodec.parse(scanned.trim())
+                                        parsedName = payload.displayName
+                                        parsedFingerprint = payload.fingerprint
+                                        message = "تمت قراءة الرمز والتحقق من المفتاح. طابق البصمة مستقلًا قبل الاعتماد."
+                                    } catch (e: Exception) {
+                                        parsedName = null
+                                        parsedFingerprint = null
+                                        message = e.message ?: "الرمز المقروء غير صالح"
+                                    }
+                                } else {
+                                    message = "لم يحتوِ الرمز على بيانات قابلة للقراءة."
+                                }
+                            }
+                            .addOnFailureListener { error ->
+                                message = error.message ?: "تعذر تشغيل ماسح QR."
+                            }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("مسح QR بالكاميرا") }
                 OutlinedTextField(
                     value = importText, onValueChange = {
                         importText = it
