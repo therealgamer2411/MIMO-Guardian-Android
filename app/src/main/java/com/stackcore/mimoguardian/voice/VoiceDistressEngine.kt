@@ -33,7 +33,15 @@ class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Un
         speakerModel = SpeakerModel(speakerPath)
         recognizer = Recognizer(model, SAMPLE_RATE, speakerModel)
         recognizer?.setWords(true)
-        if (!enroll) runCatching {\n            recognizer?.setGrammar(JSONArray(listOf(\n                "الحقوني", "الحقني", "يا ناس الحقوني", "يا جماعة الحقوني", "حد يلحقني",\n                "ساعدوني", "ساعدني", "ساعدوني بسرعة", "انقذوني", "انقذني",\n                "انا في خطر", "انا محتاج مساعدة", "استغاثة", "نجدة",\n                "اطلبوا الشرطة", "اتصلوا بالشرطة"\n            )).toString())\n        }\n        speech = SpeechService(recognizer, SAMPLE_RATE)
+        if (!enroll) runCatching {
+            recognizer?.setGrammar(JSONArray(listOf(
+                "الحقوني", "الحقني", "يا ناس الحقوني", "يا جماعة الحقوني", "حد يلحقني",
+                "ساعدوني", "ساعدني", "ساعدوني بسرعة", "انقذوني", "انقذني",
+                "انا في خطر", "انا محتاج مساعدة", "استغاثة", "نجدة",
+                "اطلبوا الشرطة", "اتصلوا بالشرطة"
+            )).toString())
+        }
+        speech = SpeechService(recognizer, SAMPLE_RATE)
         running.set(true)
         speech?.startListening(listener)
         onStatus(if (enroll) "تحدث الآن بجمل قصيرة؛ نحتاج أربع عينات واضحة لتسجيل صوتك" else "المراقبة الصوتية المحلية نشطة — لا يتم رفع الصوت إلى الإنترنت")
