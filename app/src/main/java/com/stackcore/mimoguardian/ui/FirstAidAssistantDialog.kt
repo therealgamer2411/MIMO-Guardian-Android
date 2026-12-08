@@ -37,8 +37,9 @@ fun FirstAidAssistantDialog(onDismiss: () -> Unit) {
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { micGranted = it }
 
     DisposableEffect(context) {
-        val engine = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) engineLocaleSafe(tts, Locale("ar"))
+        lateinit var engine: TextToSpeech
+        engine = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) engine.language = Locale("ar")
         }
         tts = engine
         onDispose { engine.stop(); engine.shutdown(); tts = null }
@@ -128,8 +129,4 @@ private fun hasInternet(context: Context): Boolean {
     val caps = manager.getNetworkCapabilities(network) ?: return false
     return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
         caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-}
-
-private fun engineLocaleSafe(engine: TextToSpeech?, locale: Locale) {
-    engine?.language = locale
 }
