@@ -435,6 +435,9 @@ private fun VoiceControlPanel(
                     color = Muted, fontSize = 10.sp, lineHeight = 17.sp
                 )
             }
+            if (serviceStatus != "لم تبدأ الخدمة" && !isDownloading && !isCapturing) {
+                Text(serviceStatus, color = if (serviceStatus.contains("تعذر") || serviceStatus.contains("فشل")) Danger else Muted, fontSize = 10.sp, lineHeight = 16.sp)
+            }
 
             Button(
                 onClick = onEnroll,
