@@ -16,6 +16,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -181,12 +187,12 @@ private fun GuardianApplicationUi() {
                 bottomBar = {
                     NavigationBar(containerColor = White, tonalElevation = 10.dp) {
                         val tabs = listOf("الرئيسية", "الشبكة", "الحماية", "السجل", "حسابي")
-                        val symbols = listOf("⌂", "⌁", "◇", "≡", "○")
+                        val icons = listOf(Icons.Filled.Home, Icons.Filled.Bluetooth, Icons.Filled.Shield, Icons.Filled.History, Icons.Filled.AccountCircle)
                         tabs.forEachIndexed { index, label ->
                             NavigationBarItem(
                                 selected = activeTab == index,
                                 onClick = { activeTab = index },
-                                icon = { Text(symbols[index], fontSize = 21.sp, fontWeight = FontWeight.Bold) },
+                                icon = { Icon(imageVector = icons[index], contentDescription = label, modifier = Modifier.size(22.dp)) },
                                 label = { Text(label, fontSize = 10.sp, fontWeight = if (activeTab == index) FontWeight.Bold else FontWeight.Normal) },
                                 colors = NavigationBarItemDefaults.colors(selectedIconColor = Teal, selectedTextColor = Teal, indicatorColor = Mint)
                             )
