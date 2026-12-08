@@ -26,6 +26,7 @@ class EmergencyPacketFactory(private val authenticator: EmergencyEnvelopeAuthent
         require(current.originId == authenticator.localOriginId()) {
             "Only the origin device can publish location updates"
         }
+        require(current.status == EmergencyStatus.ACTIVE) { "Cannot update location for a terminal incident" }
         require(location.sequence > (current.location?.sequence ?: -1L)) {
             "Location sequence must increase"
         }
