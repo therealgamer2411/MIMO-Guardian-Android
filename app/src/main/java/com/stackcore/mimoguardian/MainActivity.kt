@@ -41,6 +41,8 @@ class MainActivity : ComponentActivity() {
 private fun GuardianHome() {
     val context = LocalContext.current
     var relayEnabled by remember { mutableStateOf(false) }
+    var fallEnabled by remember { mutableStateOf(false) }
+    var enableFallAfterPermission by remember { mutableStateOf(false) }
 
     fun startRelay() {
         val intent = Intent(context, GuardianMeshService::class.java)
@@ -53,7 +55,17 @@ private fun GuardianHome() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
         val allGranted = grants.values.all { it }
-        if (allGranted) startRelay()
+        if (allGranted) {
+            if (enableFallAfterPermission) {
+                ContextCompat.startForegroundService(
+                    context,
+                    Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_FALL)
+                )
+                relayEnabled = true
+                fallEnabled = true
+                enableFallAfterPermission = false
+            } else startRelay()
+        }
     }
 
     MaterialTheme {
@@ -68,6 +80,12 @@ private fun GuardianHome() {
                 StatusCard("MIMO Mesh", if (relayEnabled) "Starting" else "Not connected",
                     "Nearby relay works without mobile internet when supported radios and permissions are available")
                 StatusCard("Emergency relay", "Standby", "Incoming signed alerts are stored and forwarded automatically")
+
+                StatusCard(
+                    "Fall detection",
+                    if (fallEnabled) "Enabled" else "Disabled",
+                    "Possible-fall heuristic: free-fall, impact and sustained stillness, followed by a 20-second cancellation window"
+                )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = {
@@ -84,14 +102,55 @@ private fun GuardianHome() {
                                 .setAction(GuardianMeshService.ACTION_STOP)
                         )
                         relayEnabled = false
+                        fallEnabled = false
                     }) {
                         Text("إيقاف")
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        enabled = !fallEnabled,
+                        onClick = {
+                            val required = GuardianPermissionPolicy.relayPermissions()
+                            val missing = GuardianPermissionPolicy.missing(context, required)
+                            if (missing.isEmpty()) {
+                                ContextCompat.startForegroundService(
+                                    context,
+                                    Intent(context, GuardianMeshService::class.java)
+                                        .setAction(GuardianMeshService.ACTION_ENABLE_FALL)
+                                )
+                                relayEnabled = true
+                                fallEnabled = true
+                            } else {
+                                enableFallAfterPermission = true
+                                permissionLauncher.launch(missing.toTypedArray())
+                            }
+                        }
+                    ) {
+                        Text("تفعيل اكتشاف السقوط")
+                    }
+                    OutlinedButton(
+                        enabled = fallEnabled,
+                        onClick = {
+                            context.startService(
+                                Intent(context, GuardianMeshService::class.java)
+                                    .setAction(GuardianMeshService.ACTION_DISABLE_FALL)
+                            )
+                            fallEnabled = false
+                        }
+                    ) {
+                        Text("إيقاف اكتشاف السقوط")
                     }
                 }
 
                 Text(
                     "عند تشغيل المشاركة، قد يستقبل هاتفك رسائل الاستغاثة ويمررها تلقائيًا. لن يُطلب منك قبول كل رسالة أو الضغط على زر لمواصلة التمرير. يمكنك إيقاف المشاركة في أي وقت.",
                     style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    "اكتشاف السقوط تجريبي وغير طبي. عند الاشتباه يظهر تنبيه لمدة 20 ثانية لإلغائه قبل إنشاء استغاثة.",
+                    style = MaterialTheme.typography.bodySmall
                 )
                 Text(
                     "This development build is not an emergency service and has not been validated for real-world rescue use.",
