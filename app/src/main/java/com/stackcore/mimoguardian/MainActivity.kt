@@ -111,6 +111,9 @@ private fun GuardianApplicationUi() {
     LaunchedEffect(Unit) {
         while (true) {
             bluetoothEnabled = adapterEnabled()
+            val runtime = context.getSharedPreferences(GuardianMeshService.RUNTIME_PREFS, android.content.Context.MODE_PRIVATE)
+            relayEnabled = runtime.getBoolean(GuardianMeshService.KEY_MESH_ENABLED, false)
+            fallEnabled = runtime.getBoolean(GuardianMeshService.KEY_FALL_ENABLED, false)
             delay(1500)
         }
     }
@@ -217,7 +220,7 @@ private fun GuardianApplicationUi() {
                     SectionHeading("مركز الحالة", "قراءة حالة مكونات الحماية")
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         MetricTile("BLUETOOTH", if (bluetoothEnabled) "متصل" else "متوقف", bluetoothEnabled, Modifier.weight(1f))
-                        MetricTile("MIMO MESH", if (relayEnabled) "الخدمة بدأت" else "غير نشط", relayEnabled, Modifier.weight(1f))
+                        MetricTile("MIMO MESH", if (relayEnabled) "نشط" else "متوقف", relayEnabled, Modifier.weight(1f))
                         MetricTile("FALL AI", if (fallEnabled) "مفعّل" else "متوقف", fallEnabled, Modifier.weight(1f))
                     }
 
@@ -230,7 +233,7 @@ private fun GuardianApplicationUi() {
                                 }
                                 StatusPill(if (relayEnabled) "قيد التشغيل" else "متوقف", relayEnabled)
                             }
-                            Text("يسمح للهاتف باكتشاف أجهزة MIMO القريبة وتمرير البلاغات الموقعة تلقائيًا عبر الاتصالات المتاحة.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+                            Text("الأجهزة المتصلة حاليًا: " + context.getSharedPreferences(GuardianMeshService.RUNTIME_PREFS, android.content.Context.MODE_PRIVATE).getInt(GuardianMeshService.KEY_PEER_COUNT, 0) + "\nيسمح للهاتف باكتشاف أجهزة MIMO القريبة وتمرير البلاغات الموقعة تلقائيًا عبر الاتصالات المتاحة.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(
                                     onClick = {
