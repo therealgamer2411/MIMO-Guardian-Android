@@ -2,7 +2,7 @@ package com.stackcore.mimoguardian.mesh
 
 import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
 
-/** Creates origin-owned SOS events. Each status transition gets a strictly higher revision. */
+/** Creates origin-owned SOS events. Every snapshot change receives a strictly higher revision. */
 class EmergencyPacketFactory(private val authenticator: EmergencyEnvelopeAuthenticator) {
     fun manualSos(
         nowEpochMs: Long,
@@ -19,18 +19,24 @@ class EmergencyPacketFactory(private val authenticator: EmergencyEnvelopeAuthent
         )
     }
 
-    fun withLocationUpdate(
-        current: EmergencyPacket,
-        location: LocationFix
-    ): EmergencyPacket {
+    fun withLocationUpdate(current: EmergencyPacket, location: LocationFix): EmergencyPacket {
         require(current.originId == authenticator.localOriginId()) {
             "Only the origin device can publish location updates"
         }
-        require(current.status == EmergencyStatus.ACTIVE) { "Cannot update location for a terminal incident" }
+        require(current.status == EmergencyStatus.ACTIVE) {
+            "Cannot update location for a terminal incident"
+        }
         require(location.sequence > (current.location?.sequence ?: -1L)) {
             "Location sequence must increase"
         }
-        return current.copy(location = location)
+        require(location.capturedAtEpochMs >= current.updatedAtEpochMs) {
+            "Location timestamp cannot move backwards"
+        }
+        return current.copy(
+            location = location,
+            revision = current.revision + 1,
+            updatedAtEpochMs = location.capturedAtEpochMs
+        )
     }
 
     fun withStatusUpdate(
@@ -42,6 +48,7 @@ class EmergencyPacketFactory(private val authenticator: EmergencyEnvelopeAuthent
             "Only the origin device can change emergency status"
         }
         require(nowEpochMs < current.expiresAtEpochMs) { "Incident has expired" }
+        require(nowEpochMs >= current.updatedAtEpochMs) { "Update timestamp cannot move backwards" }
         require(current.status == EmergencyStatus.ACTIVE) { "Terminal incident cannot change status again" }
         require(status != EmergencyStatus.ACTIVE) { "Status update must be terminal" }
         return current.copy(
