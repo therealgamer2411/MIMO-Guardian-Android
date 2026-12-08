@@ -1,278 +1,351 @@
 package com.stackcore.mimoguardian
 
+import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.core.content.ContextCompat
-import com.stackcore.mimoguardian.mesh.GuardianMeshService
 import com.stackcore.mimoguardian.dispatch.GuardianProfileStore
+import com.stackcore.mimoguardian.mesh.GuardianMeshService
 import com.stackcore.mimoguardian.platform.GuardianPermissionPolicy
 import com.stackcore.mimoguardian.ui.TrustedContactsDialog
+import kotlinx.coroutines.delay
+
+private val Ink = Color(0xFF17243A)
+private val Navy = Color(0xFF101C30)
+private val Blue = Color(0xFF315C83)
+private val Teal = Color(0xFF2E8C83)
+private val Gold = Color(0xFFD6AD68)
+private val Canvas = Color(0xFFF3F5F8)
+private val Muted = Color(0xFF718096)
+private val Line = Color(0xFFE4E9EF)
+private val White = Color(0xFFFFFFFF)
+private val Danger = Color(0xFFB8424B)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { GuardianHome() }
+        setContent { GuardianApplicationUi() }
     }
 }
 
 @Composable
-private fun GuardianHome() {
+private fun GuardianApplicationUi() {
     val context = LocalContext.current
     var relayEnabled by remember { mutableStateOf(false) }
-    var showTrustedContacts by remember { mutableStateOf(false) }
     var fallEnabled by remember { mutableStateOf(false) }
-    var enableFallAfterPermission by remember { mutableStateOf(false) }
-    var showEmergencyProfile by remember { mutableStateOf(false) }
-    var showDemoDialog by remember { mutableStateOf(false) }
+    var bluetoothEnabled by remember { mutableStateOf(false) }
+    var showContacts by remember { mutableStateOf(false) }
+    var showProfile by remember { mutableStateOf(false) }
+    var showDemo by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableStateOf("الرئيسية") }
     val profileStore = remember { GuardianProfileStore(context) }
     var profileName by remember { mutableStateOf(profileStore.read().displayName) }
     var profileEmail by remember { mutableStateOf(profileStore.read().email) }
-    val manualSosLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
-    }
 
-    fun startRelay() {
-        val intent = Intent(context, GuardianMeshService::class.java)
-            .setAction(GuardianMeshService.ACTION_START)
-        ContextCompat.startForegroundService(context, intent)
-        relayEnabled = true
-    }
+    fun adapterEnabled(): Boolean = runCatching {
+        context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+    }.getOrDefault(false)
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
-        val allGranted = grants.values.all { it }
-        if (allGranted) {
-            if (enableFallAfterPermission) {
-                ContextCompat.startForegroundService(
-                    context,
-                    Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_FALL)
-                )
+        if (grants.values.all { it }) {
+            if (!adapterEnabled()) enableBluetoothLauncher.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            else {
+                ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_START))
                 relayEnabled = true
-                fallEnabled = true
-                enableFallAfterPermission = false
-            } else startRelay()
+            }
+        }
+    }
+    val enableBluetoothLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        bluetoothEnabled = adapterEnabled()
+        if (result.resultCode == android.app.Activity.RESULT_OK && bluetoothEnabled) {
+            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_START))
+            relayEnabled = true
+        }
+    }
+    val manualSosLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants.values.all { it }) {
+            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
+        }
+    }
+    val fallPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants.values.all { it }) {
+            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_FALL))
+            relayEnabled = true
+            fallEnabled = true
         }
     }
 
-    if (showTrustedContacts) {
-        TrustedContactsDialog(onDismiss = { showTrustedContacts = false })
+    LaunchedEffect(Unit) {
+        while (true) {
+            bluetoothEnabled = adapterEnabled()
+            delay(1500)
+        }
     }
 
-    if (showDemoDialog) {
+    if (showContacts) TrustedContactsDialog(onDismiss = { showContacts = false })
+
+    if (showProfile) {
         AlertDialog(
-            onDismissRequest = { showDemoDialog = false },
-            title = { Text("محاكاة توضيحية لشبكة MIMO Mesh") },
+            onDismissRequest = { showProfile = false },
+            title = { Text("بيانات الطوارئ", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("هذا عرض توضيحي ببيانات افتراضية فقط. لا ينشئ استغاثة ولا يرسل أي بيانات إلى الإنترنت أو إلى جهات الطوارئ.")
-                    Text("1. الجهاز A ينشئ البلاغ ويحفظه محليًا.")
-                    Text("2. الجهاز B يستقبل الرسالة ويتحقق من سلامتها ثم يحتفظ بها.")
-                    Text("3. الجهاز C يستقبل الرسالة بعد إعادة تمريرها من B.")
-                    Text("4. عند انقطاع الاتصال، يحتفظ الجهاز الوسيط بالرسالة لإعادة المحاولة عند عودة الاتصال.")
-                    Text("ملاحظة: هذه محاكاة لشرح المبدأ وليست اختبار اتصال فعلي بين ثلاثة هواتف.", style = MaterialTheme.typography.bodySmall)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(profileName, { profileName = it }, label = { Text("الاسم الكامل") }, singleLine = true)
+                    OutlinedTextField(profileEmail, { profileEmail = it }, label = { Text("البريد الإلكتروني") }, singleLine = true)
+                    Text("تُستخدم البيانات في التقرير السحابي عند توفر الإنترنت.", color = Muted, fontSize = 12.sp)
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showDemoDialog = false }) { Text("إغلاق") }
-            }
+                TextButton(onClick = { profileStore.save(profileName, profileEmail); showProfile = false }) { Text("حفظ") }
+            },
+            dismissButton = { TextButton(onClick = { showProfile = false }) { Text("إلغاء") } }
         )
     }
 
-    if (showEmergencyProfile) {
+    if (showDemo) {
         AlertDialog(
-            onDismissRequest = { showEmergencyProfile = false },
-            title = { Text("بيانات تقرير الطوارئ") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = profileName, onValueChange = { profileName = it }, label = { Text("الاسم") }, singleLine = true)
-                    OutlinedTextField(value = profileEmail, onValueChange = { profileEmail = it }, label = { Text("البريد الإلكتروني لاستقبال البلاغ") }, singleLine = true)
-                    Text("تُستخدم هذه البيانات عند إرسال تقرير الطوارئ عبر الإنترنت. تظل الاستغاثة المحلية عبر Mesh متاحة عند انقطاع الإنترنت.", style = MaterialTheme.typography.bodySmall)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    profileStore.save(profileName, profileEmail)
-                    showEmergencyProfile = false
-                }) { Text("حفظ") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEmergencyProfile = false }) { Text("إغلاق") }
-            }
+            onDismissRequest = { showDemo = false },
+            title = { Text("مسار التمرير متعدد القفزات") },
+            text = { Text("A ينشئ البلاغ ويحفظه، ثم B يتحقق منه ويعيد تمريره، ثم C يستقبله. هذا شرح توضيحي وليس اختبار اتصال لاسلكي فعلي بين ثلاثة هواتف.") },
+            confirmButton = { TextButton(onClick = { showDemo = false }) { Text("إغلاق") } }
         )
     }
 
-    MaterialTheme {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            Column(
-                modifier = Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Text("MIMO GUARDIAN", style = MaterialTheme.typography.headlineMedium)
-                Text("Personal safety • Offline-capable emergency network")
-                StatusCard("Guardian Sensor Intelligence", "Fusion engine ready", "Accelerometer + gyroscope fusion when available; free-fall, impact, rotation and post-impact stillness analysis")
-                StatusCard("MIMO Mesh", if (relayEnabled) "Starting" else "Not connected",
-                    "Nearby relay works without mobile internet when supported radios and permissions are available")
-                StatusCard("Emergency relay", "Standby", "Incoming signed alerts are stored and forwarded automatically")
+    val scheme = lightColorScheme(
+        primary = Blue, onPrimary = White, secondary = Teal, onSecondary = White,
+        background = Canvas, onBackground = Ink, surface = White, onSurface = Ink,
+        error = Danger
+    )
 
-                StatusCard(
-                    "Fall detection",
-                    if (fallEnabled) "Enabled" else "Disabled",
-                     "Multi-sensor fall analysis; suspected events start a 20-second cancellation window before SOS publication"
-                )
-
-                OutlinedButton(onClick = { showDemoDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("عرض محاكاة آمنة لمسار A → B → C")
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = {
-                        val required = (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct()
-                        val missingLocation = GuardianPermissionPolicy.missing(context, required.toTypedArray())
-                        if (missingLocation.isEmpty()) {
-                            ContextCompat.startForegroundService(
-                                context,
-                                Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS)
+    MaterialTheme(colorScheme = scheme) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            Scaffold(
+                containerColor = Canvas,
+                bottomBar = {
+                    NavigationBar(containerColor = White, tonalElevation = 8.dp) {
+                        listOf("الرئيسية", "الشبكة", "جهات الاتصال", "الإعدادات").forEach { item ->
+                            NavigationBarItem(
+                                selected = activeTab == item,
+                                onClick = {
+                                    activeTab = item
+                                    if (item == "جهات الاتصال") showContacts = true
+                                    if (item == "الإعدادات") showProfile = true
+                                },
+                                icon = { Text(when (item) { "الرئيسية" -> "⌂"; "الشبكة" -> "⌁"; "جهات الاتصال" -> "◎"; else -> "⚙" }, fontSize = 20.sp) },
+                                label = { Text(item, fontSize = 10.sp) }
                             )
-                        } else {
-                            manualSosLauncher.launch(missingLocation.toTypedArray())
                         }
-                    }) {
-                        Text("إرسال استغاثة فعلية")
                     }
                 }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = {
-                        ContextCompat.startForegroundService(
-                            context,
-                            Intent(context, GuardianMeshService::class.java)
-                                .setAction(GuardianMeshService.ACTION_RESOLVE_INCIDENT)
-                        )
-                    }) {
-                        Text("إنهاء الاستغاثة النشطة")
+            ) { padding ->
+                Column(
+                    Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("STACK CORE SYSTEMS", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                            Text("MIMO GUARDIAN", color = Navy, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                            Text("شبكة أمان شخصية تعمل حتى دون إنترنت", color = Muted, fontSize = 12.sp)
+                        }
+                        Box(Modifier.size(48.dp).background(Navy, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+                            Text("M", color = Gold, fontSize = 27.sp, fontWeight = FontWeight.Black)
+                        }
                     }
-                }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = {
-                        val required = GuardianPermissionPolicy.relayPermissions()
-                        val missing = GuardianPermissionPolicy.missing(context, required)
-                        if (missing.isEmpty()) startRelay()
-                        else permissionLauncher.launch(missing.toTypedArray())
-                    }) {
-                        Text("تشغيل مشاركة الشبكة")
+                    Surface(shape = RoundedCornerShape(24.dp), color = Navy, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.size(8.dp).background(if (relayEnabled) Teal else Gold, CircleShape))
+                                Text(if (relayEnabled) "وضع الحماية نشط" else "وضع الاستعداد", color = Color(0xFFDCE6F0), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.weight(1f))
+                                Text("GUARDIAN CORE", color = Gold, fontSize = 10.sp, letterSpacing = 1.sp)
+                            }
+                            Text("سلامتك أولويتنا.\nاتصال ذكي وقت الطوارئ.", color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 32.sp)
+                            Text("استغاثة يدوية • اكتشاف سقوط • تمرير قريب متعدد القفزات", color = Color(0xFFB8C7D8), fontSize = 12.sp)
+                            Button(
+                                onClick = {
+                                    val required = (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct().toTypedArray()
+                                    val missing = GuardianPermissionPolicy.missing(context, required)
+                                    if (missing.isEmpty()) ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
+                                    else manualSosLauncher.launch(missing.toTypedArray())
+                                },
+                                modifier = Modifier.fillMaxWidth().height(58.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Danger)
+                            ) {
+                                Text("إرسال استغاثة SOS", color = White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Text("استخدم هذا الزر عند الحاجة الفعلية فقط", color = Color(0xFFB8C7D8), fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                        }
                     }
-                    OutlinedButton(onClick = {
-                        context.startService(
-                            Intent(context, GuardianMeshService::class.java)
-                                .setAction(GuardianMeshService.ACTION_STOP)
-                        )
-                        relayEnabled = false
-                        fallEnabled = false
-                    }) {
-                        Text("إيقاف")
-                    }
-                }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        enabled = !fallEnabled,
-                        onClick = {
-                            val required = (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct()
-                            val missing = GuardianPermissionPolicy.missing(context, required.toTypedArray())
-                            if (missing.isEmpty()) {
-                                ContextCompat.startForegroundService(
-                                    context,
-                                    Intent(context, GuardianMeshService::class.java)
-                                        .setAction(GuardianMeshService.ACTION_ENABLE_FALL)
-                                )
-                                relayEnabled = true
-                                fallEnabled = true
-                            } else {
-                                enableFallAfterPermission = true
-                                permissionLauncher.launch(missing.toTypedArray())
+                    SectionHeading("مركز الحالة", "قراءة حالة مكونات الحماية")
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MetricTile("BLUETOOTH", if (bluetoothEnabled) "متصل" else "متوقف", bluetoothEnabled, Modifier.weight(1f))
+                        MetricTile("MIMO MESH", if (relayEnabled) "الخدمة بدأت" else "غير نشط", relayEnabled, Modifier.weight(1f))
+                        MetricTile("FALL AI", if (fallEnabled) "مفعّل" else "متوقف", fallEnabled, Modifier.weight(1f))
+                    }
+
+                    Surface(color = White, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("MIMO MESH NETWORK", color = Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                    Text("مشاركة الشبكة القريبة", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink)
+                                }
+                                StatusPill(if (relayEnabled) "قيد التشغيل" else "متوقف", relayEnabled)
+                            }
+                            Text("يسمح للهاتف باكتشاف أجهزة MIMO القريبة وتمرير البلاغات الموقعة تلقائيًا عبر الاتصالات المتاحة.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = {
+                                        val required = GuardianPermissionPolicy.relayPermissions()
+                                        val missing = GuardianPermissionPolicy.missing(context, required)
+                                        if (missing.isNotEmpty()) permissionLauncher.launch(missing.toTypedArray())
+                                        else if (!bluetoothEnabled) enableBluetoothLauncher.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                                        else {
+                                            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_START))
+                                            relayEnabled = true
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)
+                                ) { Text(if (relayEnabled) "تحديث الاتصال" else "تشغيل الشبكة", fontSize = 12.sp) }
+                                OutlinedButton(
+                                    onClick = {
+                                        context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_STOP))
+                                        relayEnabled = false; fallEnabled = false
+                                    },
+                                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)
+                                ) { Text("إيقاف الخدمة", fontSize = 12.sp) }
+                            }
+                            OutlinedButton(
+                                onClick = { if (!bluetoothEnabled) enableBluetoothLauncher.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)) },
+                                enabled = !bluetoothEnabled,
+                                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)
+                            ) { Text(if (bluetoothEnabled) "البلوتوث يعمل بالفعل" else "تفعيل البلوتوث من إعدادات Android") }
+                        }
+                    }
+
+                    Surface(color = White, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("SENSOR INTELLIGENCE", color = Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                                    Text("اكتشاف السقوط متعدد المستشعرات", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                }
+                                StatusPill(if (fallEnabled) "مفعّل" else "متوقف", fallEnabled)
+                            }
+                            Text("تحليل التسارع والدوران والسقوط الحر والسكون بعد الاصطدام. عند الاشتباه يبدأ عدّ تنازلي للإلغاء قبل إنشاء البلاغ.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = {
+                                        val required = (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct().toTypedArray()
+                                        val missing = GuardianPermissionPolicy.missing(context, required)
+                                        if (missing.isEmpty()) {
+                                            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_FALL))
+                                            relayEnabled = true; fallEnabled = true
+                                        } else fallPermissionLauncher.launch(missing.toTypedArray())
+                                    },
+                                    enabled = !fallEnabled, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)
+                                ) { Text("تفعيل", fontSize = 12.sp) }
+                                OutlinedButton(
+                                    onClick = {
+                                        context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_FALL))
+                                        fallEnabled = false
+                                    },
+                                    enabled = fallEnabled, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)
+                                ) { Text("إيقاف", fontSize = 12.sp) }
                             }
                         }
-                    ) {
-                        Text("تفعيل اكتشاف السقوط")
                     }
-                    OutlinedButton(
-                        enabled = fallEnabled,
-                        onClick = {
-                            context.startService(
-                                Intent(context, GuardianMeshService::class.java)
-                                    .setAction(GuardianMeshService.ACTION_DISABLE_FALL)
-                            )
-                            fallEnabled = false
+
+                    Surface(color = White, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionHeading("أدوات الأمان", "إدارة الهوية والثقة")
+                            ActionRow("جهات الاتصال الموثوقة", "إقران ومراجعة مفاتيح الثقة", "›") { showContacts = true }
+                            Divider(color = Line)
+                            ActionRow("ملف الطوارئ", "الاسم والبريد المستخدمان في التقرير", "›") { showProfile = true }
+                            Divider(color = Line)
+                            ActionRow("شرح مسار A → B → C", "محاكاة توضيحية غير لاسلكية", "›") { showDemo = true }
                         }
-                    ) {
-                        Text("إيقاف اكتشاف السقوط")
                     }
+                    Text("MIMO GUARDIAN  •  STACK CORE SYSTEMS", color = Muted, fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    Text("نسخة تطويرية غير معتمدة كخدمة إنقاذ. لا تعتمد عليها وحدها في حالات الطوارئ.", color = Muted, fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(10.dp))
                 }
-
-                OutlinedButton(onClick = { showTrustedContacts = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("إدارة جهات الاتصال الموثوقة")
-                }
-                OutlinedButton(onClick = { showEmergencyProfile = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("بيانات تقرير الطوارئ: الاسم والبريد")
-                }
-
-                Text(
-                    "عند تشغيل المشاركة، قد يستقبل هاتفك رسائل الاستغاثة ويمررها تلقائيًا. لن يُطلب منك قبول كل رسالة أو الضغط على زر لمواصلة التمرير. يمكنك إيقاف المشاركة في أي وقت.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    "اكتشاف السقوط تجريبي وغير طبي. عند الاشتباه يظهر تنبيه لمدة 20 ثانية لإلغائه قبل إنشاء استغاثة.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Text(
-                    "This development build is not an emergency service and has not been validated for real-world rescue use.",
-                    style = MaterialTheme.typography.bodySmall
-                )
             }
         }
     }
 }
 
 @Composable
-private fun StatusCard(title: String, state: String, detail: String) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(state, style = MaterialTheme.typography.labelLarge)
-            }
-            Text(detail, style = MaterialTheme.typography.bodyMedium)
+private fun SectionHeading(title: String, subtitle: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(subtitle, color = Muted, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun MetricTile(label: String, value: String, active: Boolean, modifier: Modifier = Modifier) {
+    Surface(modifier, color = White, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Line)) {
+        Column(Modifier.padding(vertical = 13.dp, horizontal = 9.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Box(Modifier.size(7.dp).background(if (active) Teal else Gold, CircleShape))
+            Text(value, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text(label, color = Muted, fontSize = 8.sp, letterSpacing = 0.5.sp, textAlign = TextAlign.Center)
         }
+    }
+}
+
+@Composable
+private fun StatusPill(text: String, active: Boolean) {
+    Surface(color = if (active) Color(0xFFE4F3EF) else Color(0xFFF7F0E4), shape = CircleShape) {
+        Text(text, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp), color = if (active) Teal else Color(0xFF9A743A), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ActionRow(title: String, subtitle: String, trailing: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = Muted, fontSize = 11.sp)
+        }
+        Text(trailing, color = Blue, fontSize = 24.sp, fontWeight = FontWeight.Light)
     }
 }
