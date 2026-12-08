@@ -44,17 +44,13 @@ class EmergencyMeshRouter(
             if (result.firstAlert) onFirstAlert(packet)
             if (!result.changed) return false
 
-            val stored = repository.get(packet.sosId)
-            val bestKnownHop = minOf(packet.hopCount, stored?.hopCount ?: packet.hopCount)
+            val merged = repository.get(packet.sosId) ?: return false
             val routeAdjusted = envelope.copy(
-                packetBytes = EmergencyWireCodec.encode(packet.copy(hopCount = bestKnownHop))
+                packetBytes = EmergencyWireCodec.encode(packet.copy(hopCount = merged.hopCount))
             )
             val forwarded = authenticator.forward(routeAdjusted, nowEpochMs) ?: return false
             val forwardedPacket = authenticator.open(forwarded)
             val forwardedBytes = authenticator.encode(forwarded)
-
-            // Persist the already-prepared outgoing frame so a later peer can receive it
-            // even if this phone temporarily loses all nearby connections.
             repository.updateRelayEnvelope(forwardedPacket, forwardedBytes)
             broadcast(forwardedBytes)
             true
@@ -72,8 +68,15 @@ class EmergencyMeshRouter(
         repository.pendingEnvelopes(nowEpochMs).forEach { stored ->
             val bytes = stored.signedEnvelopeBytes ?: return@forEach
             try {
-                authenticator.open(authenticator.decode(bytes))
-                broadcast(bytes)
+                val decoded = authenticator.decode(bytes)
+                val signedPacket = authenticator.open(decoded)
+                val replayFrame = decoded.copy(
+                    packetBytes = EmergencyWireCodec.encode(
+                        signedPacket.copy(hopCount = maxOf(signedPacket.hopCount, stored.packet.hopCount))
+                    )
+                )
+                authenticator.open(replayFrame)
+                broadcast(authenticator.encode(replayFrame))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
