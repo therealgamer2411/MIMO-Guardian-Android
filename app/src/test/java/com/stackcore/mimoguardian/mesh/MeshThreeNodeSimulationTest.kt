@@ -58,6 +58,9 @@ class MeshThreeNodeSimulationTest {
         val active = originPacket()
 
         nodeB.accept(active.forwarded(), 1_020)
+        assertTrue(nodeC.accept(active.forwarded().forwarded(), 1_021))
+        assertEquals(EmergencyStatus.ACTIVE, nodeC.get(active.sosId)?.status)
+
         val cancelledAtOrigin = active.copy(
             status = EmergencyStatus.CANCELLED,
             revision = 1,
