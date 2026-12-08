@@ -6,28 +6,46 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 
-/** Owns the accelerometer listener while the user explicitly enables fall monitoring. */
+/**
+ * Registers accelerometer plus optional gyroscope streams and feeds one synchronized
+ * sensor-fusion engine. The accelerometer is required; gyro absence is reported in status.
+ */
 class GuardianSensorMonitor(
     context: Context,
     private val onPossibleFall: (PossibleFallCandidate) -> Unit,
-    private val onUnavailable: () -> Unit = {}
+    private val onUnavailable: () -> Unit = {},
+    private val onStatus: (String) -> Unit = {}
 ) : SensorEventListener {
     private val sensorManager =
         context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val gyroscope = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val engine = FallDetectionEngine()
     private var running = false
+    private var gyroRegistered = false
 
     @Synchronized
     fun start(): Boolean {
         if (running) return true
-        val sensor = accelerometer ?: run {
+        val accelerationSensor = accelerometer ?: run {
             onUnavailable()
             return false
         }
-        running = sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
-        if (!running) onUnavailable()
-        return running
+        running = sensorManager.registerListener(
+            this, accelerationSensor, SensorManager.SENSOR_DELAY_GAME
+        )
+        if (!running) {
+            onUnavailable()
+            return false
+        }
+        gyroRegistered = gyroscope?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        } ?: false
+        onStatus(
+            if (gyroRegistered) "تحليل التسارع والدوران مفعّل"
+            else "تحليل التسارع مفعّل؛ الجيروسكوب غير متاح"
+        )
+        return true
     }
 
     @Synchronized
@@ -35,19 +53,24 @@ class GuardianSensorMonitor(
         if (!running) return
         sensorManager.unregisterListener(this)
         running = false
+        gyroRegistered = false
         engine.reset()
     }
 
     override fun onSensorChanged(event: SensorEvent) {
-        if (event.sensor.type != Sensor.TYPE_ACCELEROMETER || event.values.size < 3) return
+        if (event.values.size < 3) return
         val elapsedMs = event.timestamp / 1_000_000L
-        val candidate = engine.onAcceleration(
-            event.values[0],
-            event.values[1],
-            event.values[2],
-            elapsedMs
-        )
-        if (candidate != null) onPossibleFall(candidate)
+        when (event.sensor.type) {
+            Sensor.TYPE_GYROSCOPE -> engine.onGyroscope(
+                event.values[0], event.values[1], event.values[2], elapsedMs
+            )
+            Sensor.TYPE_ACCELEROMETER -> {
+                val candidate = engine.onAcceleration(
+                    event.values[0], event.values[1], event.values[2], elapsedMs
+                )
+                if (candidate != null) onPossibleFall(candidate)
+            }
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
