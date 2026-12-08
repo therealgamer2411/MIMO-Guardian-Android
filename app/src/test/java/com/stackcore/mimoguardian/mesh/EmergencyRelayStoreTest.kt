@@ -42,7 +42,7 @@ class EmergencyRelayStoreTest {
         assertFalse(store.accept(update, 350))
         assertEquals(2L, store.get("sos-1")?.location?.sequence)
         assertEquals(1L, store.get("sos-1")?.revision)
-        assertEquals(1, store.get("sos-1")?.hopCount)
+        assertEquals(0, store.get("sos-1")?.hopCount)
     }
 
     @Test fun staleSnapshotCannotReplaceNewerLocationOrStatus() {
@@ -65,14 +65,16 @@ class EmergencyRelayStoreTest {
         assertEquals(5L, stored.revision)
         assertEquals(EmergencyStatus.CANCELLED, stored.status)
         assertEquals(5L, stored.location?.sequence)
-        assertEquals(4, stored.hopCount)
+        assertEquals(2, stored.hopCount)
     }
 
-    @Test fun hopCountNeverMovesBackwardsWhenOldCopyArrives() {
+    @Test fun shorterRouteReplacesLongerKnownRoute() {
         val store = EmergencyRelayStore()
         store.accept(packet(hopCount = 4), 200)
         store.accept(packet(hopCount = 1), 201)
-        assertEquals(4, store.get("sos-1")?.hopCount)
+        assertEquals(1, store.get("sos-1")?.hopCount)
+        assertFalse(store.accept(packet(hopCount = 3), 202))
+        assertEquals(1, store.get("sos-1")?.hopCount)
     }
 
     @Test fun newerRevisionCancelsAndCancellationRemainsRelayable() {
