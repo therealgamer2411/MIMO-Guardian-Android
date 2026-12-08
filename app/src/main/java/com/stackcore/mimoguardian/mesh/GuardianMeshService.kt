@@ -1,0 +1,168 @@
+package com.stackcore.mimoguardian.mesh
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import com.stackcore.mimoguardian.GuardianApplication
+import com.stackcore.mimoguardian.R
+import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
+import com.stackcore.mimoguardian.security.GuardianCrypto
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/** User-started foreground service for nearby peer discovery and automatic emergency relay. */
+class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var transport: NearbyMeshTransport
+    private lateinit var router: EmergencyMeshRouter
+    private lateinit var notificationManager: NotificationManager
+
+    override fun onCreate() {
+        super.onCreate()
+        notificationManager = getSystemService(NotificationManager::class.java)
+        createNotificationChannels()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopTransport()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_START, null -> startRelay()
+        }
+        return START_STICKY
+    }
+
+    private fun startRelay() {
+        if (::transport.isInitialized) return
+        val notification = serviceNotification("شبكة الاستغاثة قيد التشغيل")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                SERVICE_NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            )
+        } else {
+            startForeground(SERVICE_NOTIFICATION_ID, notification)
+        }
+
+        val repository = (application as GuardianApplication).emergencyRepository
+        val authenticator = EmergencyEnvelopeAuthenticator(GuardianCrypto())
+        lateinit var activeTransport: NearbyMeshTransport
+        router = EmergencyMeshRouter(
+            repository = repository,
+            authenticator = authenticator,
+            broadcast = { bytes -> if (::transport.isInitialized) transport.sendToAll(bytes) },
+            onFirstAlert = { packet -> showEmergencyRelayNotification(packet) },
+            onRejected = { message -> updateServiceNotification("تعذر تمرير رسالة: $message") }
+        )
+        activeTransport = NearbyMeshTransport(
+            applicationContext,
+            "MIMO Guardian",
+            this
+        )
+        transport = activeTransport
+        transport.start()
+    }
+
+    override fun onPeerConnected(endpointId: String) {
+        serviceScope.launch {
+            if (::router.isInitialized) router.replayPending(System.currentTimeMillis())
+        }
+        updateServiceNotification("الشبكة نشطة — تم الاتصال بهاتف قريب")
+    }
+
+    override fun onPeerDisconnected(endpointId: String) {
+        updateServiceNotification("شبكة الاستغاثة تعمل — بانتظار أجهزة قريبة")
+    }
+
+    override fun onBytesReceived(endpointId: String, bytes: ByteArray) {
+        serviceScope.launch {
+            if (::router.isInitialized) router.receive(bytes, System.currentTimeMillis())
+        }
+    }
+
+    override fun onTransportError(message: String) {
+        updateServiceNotification(message)
+    }
+
+    private fun stopTransport() {
+        if (::transport.isInitialized) transport.stop()
+    }
+
+    private fun createNotificationChannels() {
+        val serviceChannel = NotificationChannel(
+            SERVICE_CHANNEL,
+            "MIMO Guardian mesh",
+            NotificationManager.IMPORTANCE_LOW
+        )
+        val emergencyChannel = NotificationChannel(
+            EMERGENCY_CHANNEL,
+            "Emergency relay alerts",
+            NotificationManager.IMPORTANCE_HIGH
+        )
+        notificationManager.createNotificationChannel(serviceChannel)
+        notificationManager.createNotificationChannel(emergencyChannel)
+    }
+
+    private fun serviceNotification(text: String): Notification =
+        NotificationCompat.Builder(this, SERVICE_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("MIMO Guardian")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+
+    private fun updateServiceNotification(text: String) {
+        if (!::notificationManager.isInitialized) return
+        notificationManager.notify(SERVICE_NOTIFICATION_ID, serviceNotification(text))
+    }
+
+    private fun showEmergencyRelayNotification(packet: EmergencyPacket) {
+        val kindText = when (packet.kind) {
+            EmergencyKind.POSSIBLE_FALL -> "احتمال سقوط"
+            EmergencyKind.MANUAL_SOS -> "طلب استغاثة يدوي"
+            EmergencyKind.VOICE_DISTRESS -> "إشارة استغاثة صوتية"
+            EmergencyKind.OTHER -> "حالة طوارئ"
+        }
+        val notification = NotificationCompat.Builder(this, EMERGENCY_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("استغاثة قريبة — $kindText")
+            .setContentText("هاتفك يمرر طلب الاستغاثة تلقائيًا إلى أجهزة أخرى. لا يلزمك أي إجراء.")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(
+                "وصلت رسالة استغاثة إلى هاتفك. سيواصل هاتفك تمريرها تلقائيًا إلى أجهزة أخرى حتى تصل إلى جهاز متصل. لا يلزمك قبول الرسالة أو الضغط على أي زر."
+            ))
+            .setAutoCancel(true)
+            .build()
+        notificationManager.notify(packet.sosId.hashCode(), notification)
+    }
+
+    override fun onDestroy() {
+        stopTransport()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val ACTION_START = "com.stackcore.mimoguardian.mesh.START"
+        const val ACTION_STOP = "com.stackcore.mimoguardian.mesh.STOP"
+        private const val SERVICE_CHANNEL = "guardian_mesh_service"
+        private const val EMERGENCY_CHANNEL = "guardian_emergency_alerts"
+        private const val SERVICE_NOTIFICATION_ID = 4101
+    }
+}
