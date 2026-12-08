@@ -60,9 +60,9 @@ class EmergencyEnvelopeAuthenticator(private val crypto: GuardianCrypto) {
         }
         require(envelope.envelopeVersion == 2) { "Unsupported envelope version" }
         require(packet.hopCount == envelope.relayTrace.size) { "Hop count does not match authenticated relay trace" }
+        require(envelope.relayTrace.size <= packet.maxHops) { "Relay trace exceeds incident hop limit" }
 
         var expectedDigest = originDigest(packet, envelope.originPublicKeyX509, envelope.signature)
-        var previousTime = packet.createdAtEpochMs
         val seenRelays = mutableSetOf(packet.originId)
         envelope.relayTrace.forEachIndexed { index, hop ->
             require(hop.hopCount == index + 1) { "Relay hop sequence is invalid" }
@@ -70,13 +70,10 @@ class EmergencyEnvelopeAuthenticator(private val crypto: GuardianCrypto) {
             require(hop.previousDigest.contentEquals(expectedDigest)) { "Relay hash chain is broken" }
             require(hop.relayId == fingerprint(hop.relayPublicKeyX509)) { "Relay identity fingerprint mismatch" }
             require(seenRelays.add(hop.relayId)) { "Repeated relay detected in route" }
-            require(hop.forwardedAtEpochMs >= previousTime && hop.forwardedAtEpochMs < packet.expiresAtEpochMs) {
-                "Relay timestamp is invalid"
-            }
+            require(hop.forwardedAtEpochMs >= 0) { "Relay timestamp is invalid" }
             val canonical = canonicalHopBytes(hop.previousDigest, hop.relayId, hop.hopCount, hop.forwardedAtEpochMs)
             require(crypto.verify(canonical, hop.relayPublicKeyX509, hop.signature)) { "Invalid relay hop signature" }
             expectedDigest = relayDigest(hop, canonical)
-            previousTime = hop.forwardedAtEpochMs
         }
         return packet
     }
