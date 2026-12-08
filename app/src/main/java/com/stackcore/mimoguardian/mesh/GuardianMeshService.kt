@@ -285,7 +285,38 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
 
     override fun onBytesReceived(endpointId: String, bytes: ByteArray) {
         serviceScope.launch {
-            if (::router.isInitialized) router.receive(bytes, System.currentTimeMillis())
+            if (!::router.isInitialized) return@launch
+            if (MeshAcknowledgementCodec.isAcknowledgement(bytes)) {
+                runCatching { MeshAcknowledgementCodec.decodeAndVerify(bytes) }
+                    .onSuccess { ack ->
+                        updateServiceNotification("تم تأكيد استلام البلاغ ${ack.sosId.take(8)} من جهاز قريب")
+                    }
+                    .onFailure { error ->
+                        updateServiceNotification("تم تجاهل تأكيد غير صالح: ${error.message ?: "خطأ تحقق"}")
+                    }
+                return@launch
+            }
+
+            val packet = runCatching {
+                EmergencyEnvelopeAuthenticator(GuardianCrypto()).open(
+                    EmergencyEnvelopeAuthenticator(GuardianCrypto()).decode(bytes)
+                )
+            }.getOrNull() ?: return@launch
+
+            val accepted = router.receive(bytes, System.currentTimeMillis())
+            if (accepted) {
+                // ACK means authenticated + durably accepted by this peer; it is not an
+                // end-to-end delivery guarantee and is never forwarded by other relays.
+                val ackBytes = runCatching {
+                    MeshAcknowledgementCodec.create(
+                        packet.sosId,
+                        packet.revision,
+                        System.currentTimeMillis(),
+                        GuardianCrypto()
+                    )
+                }.getOrNull() ?: return@launch
+                transport.sendTo(endpointId, ackBytes)
+            }
         }
     }
 
