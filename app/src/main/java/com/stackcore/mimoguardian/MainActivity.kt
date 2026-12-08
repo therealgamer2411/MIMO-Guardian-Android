@@ -210,7 +210,7 @@ private fun GuardianApplicationUi() {
                                     if (missing.isEmpty()) {
                                         ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
                                         showMedic = true
-                                    } else manualSosLauncher.launch(missing)
+                                    } else manualSosLauncher.launch(missing.toTypedArray())
                                 }
                             )
                             SectionHeading("نظرة عامة", "حالة المكونات على هذا الهاتف")
@@ -281,7 +281,7 @@ private fun GuardianApplicationUi() {
                                     if (missing.isEmpty()) {
                                         ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_FALL))
                                         relayEnabled = true; fallEnabled = true
-                                    } else fallPermissionLauncher.launch(missing)
+                                    } else fallPermissionLauncher.launch(missing.toTypedArray())
                                 } else {
                                     context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_FALL))
                                     fallEnabled = false
