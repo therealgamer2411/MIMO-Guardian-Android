@@ -56,6 +56,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             }
             ACTION_CANCEL_FALL -> cancelPendingFall()
             ACTION_MANUAL_SOS -> publishManualSos()
+            ACTION_RESOLVE_INCIDENT -> resolveActiveIncident()
             ACTION_DISABLE_FALL -> stopFallMonitoring()
             ACTION_ENABLE_FALL -> {
                 startRelay()
@@ -94,6 +95,19 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             this
         )
         transport.start()
+
+        // Restore an unexpired incident created by this phone after process recreation.
+        serviceScope.launch {
+            val restored = repository.activeForOrigin(
+                authenticator.localOriginId(),
+                System.currentTimeMillis()
+            ).maxByOrNull { it.revision }
+            if (restored != null) {
+                activeIncident = restored
+                startIncidentLocationTracking()
+                updateServiceNotification("تم استعادة استغاثة نشطة — جارٍ استمرار التحديث والتمرير")
+            }
+        }
     }
 
     private fun startFallMonitoring() {
@@ -138,7 +152,6 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         }
     }
 
-
     private fun publishManualSos() {
         if (!::router.isInitialized) startRelay()
         serviceScope.launch {
@@ -151,6 +164,41 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 startIncidentLocationTracking()
                 updateServiceNotification("تم إنشاء استغاثة يدوية — جارٍ تحديث الموقع عند توفره")
             } else updateServiceNotification("تعذر إنشاء الاستغاثة اليدوية")
+        }
+    }
+
+    private fun resolveActiveIncident() {
+        if (!::router.isInitialized) {
+            updateServiceNotification("شبكة الاستغاثة غير مفعّلة")
+            return
+        }
+        serviceScope.launch {
+            val repository = (application as GuardianApplication).emergencyRepository
+            val authenticator = EmergencyEnvelopeAuthenticator(GuardianCrypto())
+            val current = activeIncident ?: repository.activeForOrigin(
+                authenticator.localOriginId(),
+                System.currentTimeMillis()
+            ).maxByOrNull { it.revision }
+            if (current == null || current.status != EmergencyStatus.ACTIVE) {
+                updateServiceNotification("لا توجد استغاثة نشطة على هذا الهاتف")
+                return@launch
+            }
+            val now = maxOf(System.currentTimeMillis(), current.updatedAtEpochMs)
+            try {
+                val resolved = EmergencyPacketFactory(authenticator).withStatusUpdate(
+                    current,
+                    EmergencyStatus.RESOLVED,
+                    now
+                )
+                if (router.publish(resolved, now)) {
+                    activeIncident = resolved
+                    locationTracker?.stop()
+                    locationTracker = null
+                    updateServiceNotification("تم إنهاء الاستغاثة وإرسال تحديث الحالة إلى الشبكة")
+                } else updateServiceNotification("لم يتم إرسال تحديث إنهاء الاستغاثة")
+            } catch (error: Exception) {
+                updateServiceNotification("تعذر إنهاء الاستغاثة: ${error.message ?: "خطأ غير معروف"}")
+            }
         }
     }
 
@@ -299,6 +347,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         const val ACTION_DISABLE_FALL = "com.stackcore.mimoguardian.mesh.DISABLE_FALL"
         const val ACTION_CANCEL_FALL = "com.stackcore.mimoguardian.mesh.CANCEL_FALL"
         const val ACTION_MANUAL_SOS = "com.stackcore.mimoguardian.mesh.MANUAL_SOS"
+        const val ACTION_RESOLVE_INCIDENT = "com.stackcore.mimoguardian.mesh.RESOLVE_INCIDENT"
         private const val SERVICE_CHANNEL = "guardian_mesh_service"
         private const val EMERGENCY_CHANNEL = "guardian_emergency_alerts"
         private const val SERVICE_NOTIFICATION_ID = 4101
