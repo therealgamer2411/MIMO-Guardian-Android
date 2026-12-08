@@ -21,7 +21,7 @@ class EmergencyEnvelopeAuthenticator(private val crypto: GuardianCrypto) {
     fun localOriginId(): String = fingerprint(crypto.signingPublicKey())
 
     fun seal(packet: EmergencyPacket): AuthenticatedEmergencyEnvelope {
-        val signed = crypto.sign(EmergencyWireCodec.encode(packet))
+        val signed = crypto.sign(EmergencyWireCodec.encode(packet.copy(hopCount = 0)))
         require(packet.originId == fingerprint(signed.publicKeyX509)) {
             "Packet originId must be the SHA-256 fingerprint of its signing public key"
         }
@@ -45,17 +45,24 @@ class EmergencyEnvelopeAuthenticator(private val crypto: GuardianCrypto) {
                 "Origin key does not match trusted contact key"
             }
         }
+        val packet = EmergencyWireCodec.decode(envelope.packetBytes)
         require(crypto.verify(
-            envelope.packetBytes,
+            EmergencyWireCodec.encode(packet.copy(hopCount = 0)),
             envelope.originPublicKeyX509,
             envelope.signature
         )) { "Invalid emergency packet signature" }
 
-        val packet = EmergencyWireCodec.decode(envelope.packetBytes)
         require(packet.originId == fingerprint(envelope.originPublicKeyX509)) {
             "Origin identity fingerprint mismatch"
         }
         return packet
+    }
+
+    /** Increment mutable routing hops while preserving the origin-signed incident data. */
+    fun forward(envelope: AuthenticatedEmergencyEnvelope, nowEpochMs: Long): AuthenticatedEmergencyEnvelope? {
+        val packet = open(envelope)
+        if (!packet.canRelay(nowEpochMs)) return null
+        return envelope.copy(packetBytes = EmergencyWireCodec.encode(packet.forwarded()))
     }
 
     fun encode(envelope: AuthenticatedEmergencyEnvelope): ByteArray =
