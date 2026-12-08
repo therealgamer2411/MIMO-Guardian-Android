@@ -85,7 +85,7 @@ private fun GuardianHome() {
             ) {
                 Text("MIMO GUARDIAN", style = MaterialTheme.typography.headlineMedium)
                 Text("Personal safety • Offline-capable emergency network")
-                StatusCard("Guardian Core", "Not yet calibrated", "Sensor integration pending")
+                StatusCard("Guardian Sensor Intelligence", "Fusion engine ready", "Accelerometer + gyroscope fusion when available; free-fall, impact, rotation and post-impact stillness analysis")
                 StatusCard("MIMO Mesh", if (relayEnabled) "Starting" else "Not connected",
                     "Nearby relay works without mobile internet when supported radios and permissions are available")
                 StatusCard("Emergency relay", "Standby", "Incoming signed alerts are stored and forwarded automatically")
@@ -93,7 +93,7 @@ private fun GuardianHome() {
                 StatusCard(
                     "Fall detection",
                     if (fallEnabled) "Enabled" else "Disabled",
-                    "Possible-fall heuristic: free-fall, impact and sustained stillness, followed by a 20-second cancellation window"
+                     "Multi-sensor fall analysis; suspected events start a 20-second cancellation window before SOS publication"
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
