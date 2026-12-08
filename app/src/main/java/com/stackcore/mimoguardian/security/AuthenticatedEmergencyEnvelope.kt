@@ -21,6 +21,7 @@ class EmergencyEnvelopeAuthenticator(private val crypto: GuardianCrypto) {
     fun localOriginId(): String = fingerprint(crypto.signingPublicKey())
 
     fun seal(packet: EmergencyPacket): AuthenticatedEmergencyEnvelope {
+        require(packet.hopCount == 0) { "Origin packets must start at hop zero" }
         val signed = crypto.sign(EmergencyWireCodec.encode(packet.copy(hopCount = 0)))
         require(packet.originId == fingerprint(signed.publicKeyX509)) {
             "Packet originId must be the SHA-256 fingerprint of its signing public key"
