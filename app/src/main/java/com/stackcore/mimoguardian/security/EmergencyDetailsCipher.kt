@@ -16,7 +16,7 @@ object EncryptedPayloadCodec {
             .toByteArray(Charsets.UTF_8)
 
     fun decode(bytes: ByteArray): GuardianCrypto.EncryptedPayload {
-        require(bytes.size <= 52 * 1024) { "Encrypted details exceed size limit" }
+        require(bytes.size <= 36 * 1024) { "Encrypted details exceed 36 KiB limit" }
         val json = JSONObject(bytes.toString(Charsets.UTF_8))
         require(json.getInt("v") == 1) { "Unsupported encrypted payload version" }
         val iv = Base64.getDecoder().decode(json.getString("iv"))
