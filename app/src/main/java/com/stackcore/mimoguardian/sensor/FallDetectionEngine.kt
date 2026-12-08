@@ -50,7 +50,7 @@ class FallDetectionEngine(
     /** Gyroscope magnitude in rad/s. A stale gyro sample is ignored by the fusion stage. */
     fun onGyroscope(x: Float, y: Float, z: Float, elapsedMs: Long) {
         require(elapsedMs >= 0)
-        angularVelocity = sqrt(x.toDouble() * x + y.toDouble() * y + z.toDouble() * z)
+        angularVelocity = sqrt(x.toDouble() * x.toDouble() + y.toDouble() * y.toDouble() + z.toDouble() * z.toDouble())
         lastGyroscopeAt = elapsedMs
         if (impactAt != null) peakAngularVelocity = maxOf(peakAngularVelocity, angularVelocity)
     }
