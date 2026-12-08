@@ -4,15 +4,20 @@ import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
 
 /** Creates origin-owned SOS events. Every snapshot change receives a strictly higher revision. */
 class EmergencyPacketFactory(private val authenticator: EmergencyEnvelopeAuthenticator) {
+    fun possibleFall(nowEpochMs: Long, location: LocationFix? = null, lifetimeMs: Long = DEFAULT_LIFETIME_MS): EmergencyPacket =
+        createEmergency(EmergencyKind.POSSIBLE_FALL, nowEpochMs, location, lifetimeMs)
+
     fun manualSos(
         nowEpochMs: Long,
         location: LocationFix? = null,
         lifetimeMs: Long = DEFAULT_LIFETIME_MS
-    ): EmergencyPacket {
+    ): EmergencyPacket = createEmergency(EmergencyKind.MANUAL_SOS, nowEpochMs, location, lifetimeMs)
+
+    private fun createEmergency(kind: EmergencyKind, nowEpochMs: Long, location: LocationFix?, lifetimeMs: Long): EmergencyPacket {
         require(lifetimeMs in MIN_LIFETIME_MS..MAX_LIFETIME_MS)
         return EmergencyPacket(
             originId = authenticator.localOriginId(),
-            kind = EmergencyKind.MANUAL_SOS,
+            kind = kind,
             createdAtEpochMs = nowEpochMs,
             expiresAtEpochMs = nowEpochMs + lifetimeMs,
             location = location
