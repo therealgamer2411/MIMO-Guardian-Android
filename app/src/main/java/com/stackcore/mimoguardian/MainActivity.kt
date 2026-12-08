@@ -33,6 +33,7 @@ import com.stackcore.mimoguardian.dispatch.GuardianProfileStore
 import com.stackcore.mimoguardian.mesh.GuardianMeshService
 import com.stackcore.mimoguardian.platform.GuardianPermissionPolicy
 import com.stackcore.mimoguardian.ui.TrustedContactsDialog
+import com.stackcore.mimoguardian.ui.FirstAidAssistantDialog
 import kotlinx.coroutines.delay
 
 private val Ink = Color(0xFF17243A)
@@ -64,6 +65,7 @@ private fun GuardianApplicationUi() {
     var showContacts by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
     var showDemo by remember { mutableStateOf(false) }
+    var showMedic by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf("الرئيسية") }
     val profileStore = remember { GuardianProfileStore(context) }
     var profileName by remember { mutableStateOf(profileStore.read().displayName) }
@@ -123,6 +125,7 @@ private fun GuardianApplicationUi() {
     }
 
     if (showContacts) TrustedContactsDialog(onDismiss = { showContacts = false })
+    if (showMedic) FirstAidAssistantDialog(onDismiss = { showMedic = false })
 
     if (showProfile) {
         AlertDialog(
@@ -307,6 +310,8 @@ private fun GuardianApplicationUi() {
                             ActionRow("جهات الاتصال الموثوقة", "إقران ومراجعة مفاتيح الثقة", "›") { showContacts = true }
                             Divider(color = Line)
                             ActionRow("ملف الطوارئ", "الاسم والبريد المستخدمان في التقرير", "›") { showProfile = true }
+                            Divider(color = Line)
+                            ActionRow("مساعد MIMO الطبي الصوتي", "محادثة ذكية عند توفر الإنترنت + إرشادات محلية دون إنترنت", "›") { showMedic = true }
                             Divider(color = Line)
                             ActionRow("شرح مسار A → B → C", "محاكاة توضيحية غير لاسلكية", "›") { showDemo = true }
                         }
