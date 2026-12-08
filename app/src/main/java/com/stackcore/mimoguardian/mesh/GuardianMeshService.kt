@@ -10,7 +10,6 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.stackcore.mimoguardian.GuardianApplication
-import com.stackcore.mimoguardian.R
 import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
 import com.stackcore.mimoguardian.security.GuardianCrypto
 import kotlinx.coroutines.CoroutineScope
@@ -60,7 +59,6 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
 
         val repository = (application as GuardianApplication).emergencyRepository
         val authenticator = EmergencyEnvelopeAuthenticator(GuardianCrypto())
-        lateinit var activeTransport: NearbyMeshTransport
         router = EmergencyMeshRouter(
             repository = repository,
             authenticator = authenticator,
@@ -68,12 +66,11 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             onFirstAlert = { packet -> showEmergencyRelayNotification(packet) },
             onRejected = { message -> updateServiceNotification("تعذر تمرير رسالة: $message") }
         )
-        activeTransport = NearbyMeshTransport(
+        transport = NearbyMeshTransport(
             applicationContext,
             "MIMO Guardian",
             this
         )
-        transport = activeTransport
         transport.start()
     }
 
