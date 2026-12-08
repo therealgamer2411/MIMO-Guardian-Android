@@ -82,6 +82,22 @@ object EmergencyPacketMerger {
             current.maxHops != incoming.maxHops
         ) return Result(current, false, false, "incident identity mismatch")
 
+        if (incoming.revision > current.revision) {
+            val currentLocationSequence = current.location?.sequence ?: -1L
+            val incomingLocationSequence = incoming.location?.sequence ?: -1L
+            if (incoming.updatedAtEpochMs < current.updatedAtEpochMs ||
+                incomingLocationSequence < currentLocationSequence
+            ) {
+                return Result(current, false, false, "signed snapshot regresses timestamp or location sequence")
+            }
+        } else if (incoming.revision == current.revision) {
+            val sameOriginSnapshot = incoming.copy(hopCount = current.hopCount) ==
+                current.copy(hopCount = current.hopCount)
+            if (!sameOriginSnapshot) {
+                return Result(current, false, false, "conflicting signed snapshot at same revision")
+            }
+        }
+
         // A route proof belongs to one exact signed revision; never mix route metadata across revisions.
         val next = when {
             incoming.revision > current.revision -> incoming
