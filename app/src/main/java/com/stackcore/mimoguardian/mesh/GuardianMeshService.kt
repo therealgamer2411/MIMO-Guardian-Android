@@ -168,8 +168,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     private fun resolveActiveIncident() {
+        // The service may be recreated directly by the resolution action.
+        if (!::router.isInitialized) startRelay()
         if (!::router.isInitialized) {
-            updateServiceNotification("شبكة الاستغاثة غير مفعّلة")
+            updateServiceNotification("تعذر تهيئة شبكة الاستغاثة")
             return
         }
         serviceScope.launch {
