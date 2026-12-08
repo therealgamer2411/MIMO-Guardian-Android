@@ -73,7 +73,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     private fun startRelay() {
-        if (::transport.isInitialized) return
+        if (::transport.isInitialized) {
+            transport.start()
+            return
+        }
         val notification = serviceNotification("شبكة الاستغاثة قيد التشغيل")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -109,6 +112,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         relayRetryJob = serviceScope.launch {
             while (isActive) {
                 delay(RELAY_RETRY_INTERVAL_MS)
+                if (::transport.isInitialized) transport.start()
                 if (::router.isInitialized) {
                     router.replayPending(System.currentTimeMillis())
                 }
@@ -178,7 +182,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     private fun publishManualSos() {
-        if (!::router.isInitialized) startRelay()
+        startRelay()
         serviceScope.launch {
             if (!::router.isInitialized) return@launch
             val now = System.currentTimeMillis()
