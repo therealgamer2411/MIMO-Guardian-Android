@@ -7,5 +7,7 @@ import androidx.room.*
  @Query("SELECT * FROM emergencies WHERE expiresAtEpochMs>:now AND hopCount<maxHops ORDER BY updatedAtEpochMs DESC") suspend fun pendingRelay(now:Long):List<EmergencyEntity>
  @Query("UPDATE emergencies SET hopCount=:hopCount, signedEnvelopeBytes=:bytes WHERE sosId=:id") suspend fun updateRelayEnvelope(id:String,hopCount:Int,bytes:ByteArray)
  @Query("DELETE FROM emergencies WHERE expiresAtEpochMs<=:now") suspend fun deleteExpired(now:Long):Int
+ @Query("SELECT COUNT(*) FROM emergencies WHERE originId=:origin AND createdAtEpochMs>=:since AND expiresAtEpochMs>:now") suspend fun recentOriginCount(origin:String,since:Long,now:Long):Int
+ @Query("DELETE FROM emergencies WHERE sosId NOT IN (SELECT sosId FROM emergencies ORDER BY updatedAtEpochMs DESC LIMIT :maxRows)") suspend fun trimToMax(maxRows:Int):Int
  @Query("SELECT COUNT(*) FROM emergencies WHERE status='ACTIVE' AND expiresAtEpochMs>:now") suspend fun activeCount(now:Long):Int
 }
