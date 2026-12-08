@@ -78,6 +78,7 @@ fun MimoOnboardingScreen(
                             if (name.trim().length < 2 || !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) error = "أدخل اسمك وبريدًا إلكترونيًا صحيحًا."
                             else { onSaveProfile(name.trim(), email.trim()); stage = 1 }
                         }
+                        TextButton(onClick = { stage = 1 }) { Text("إكمال الملف الشخصي لاحقًا", color = MutedText) }
                         Text("تُحفظ بياناتك على الهاتف بصورة مشفّرة.", color = MutedText, fontSize = 10.sp)
                     }
                     1 -> Panel("تجهيز الاتصال والموقع", "يحتاج التطبيق إلى اكتشاف الأجهزة القريبة وتحديد موقع البلاغ.") {
@@ -85,7 +86,8 @@ fun MimoOnboardingScreen(
                         ReadyRow("Bluetooth", bluetoothReady)
                         ReadyRow("خدمات الموقع / GPS", locationReady)
                         ActionButton(if (permissionsReady && bluetoothReady && locationReady) "تم التجهيز" else "منح الصلاحيات وتفعيل الخدمات", onPrepareDevices)
-                        Text("سيطلب Android موافقتك قبل منح الصلاحيات أو تشغيل البلوتوث.", color = MutedText, fontSize = 10.sp, textAlign = TextAlign.Center)
+                        TextButton(onClick = { stage = 2 }) { Text("المتابعة دون بعض الصلاحيات", color = MutedText) }
+                        Text("سيطلب Android موافقتك قبل منح الصلاحيات أو تشغيل البلوتوث. يمكنك المتابعة، لكن ميزات الاتصال أو تحديد الموقع قد لا تعمل.", color = MutedText, fontSize = 10.sp, textAlign = TextAlign.Center)
                     }
                     2 -> Panel("تسجيل بصمة صوتك", "نحتاج أربع عينات واضحة لصوت صاحب الحساب لتمييز استغاثته الصوتية.") {
                         Text("♫", color = Glow, fontSize = 48.sp)
