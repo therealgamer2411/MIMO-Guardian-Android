@@ -295,23 +295,28 @@ private fun GuardianApplicationUi() {
                                     fallEnabled = false
                                 }
                             }
-                            FeatureCard("بصمة الصوت", "تُستخدم للتحقق من استغاثة صاحب الحساب المنطوقة فقط. لا تشترط البصمة لإرسال استغاثة السقوط أو SOS اليدوي.", if (voiceEnrolled) "إعادة تسجيل بصمة الصوت" else "تسجيل بصمة صاحب الحساب", voiceEnrolled) {
-                                pendingVoiceAction = GuardianMeshService.ACTION_ENROLL_VOICE
-                                if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-                                    ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENROLL_VOICE))
-                                else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
-                            }
-                            FeatureCard("المراقبة الصوتية", "استمع لعبارات الاستغاثة المحددة بعد تسجيل بصمة صاحب الحساب.", if (voiceEnabled) "إيقاف المراقبة" else "تشغيل المراقبة", voiceEnabled) {
-                                if (!voiceEnabled && voiceEnrolled) {
-                                    pendingVoiceAction = GuardianMeshService.ACTION_ENABLE_VOICE
+                            VoiceControlPanel(
+                                enrolled = voiceEnrolled,
+                                monitoring = voiceEnabled,
+                                serviceStatus = serviceStatus,
+                                onEnroll = {
+                                    pendingVoiceAction = GuardianMeshService.ACTION_ENROLL_VOICE
                                     if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-                                        ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_VOICE))
+                                        ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENROLL_VOICE))
                                     else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
-                                } else if (voiceEnabled) {
-                                    context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_VOICE))
-                                    voiceEnabled = false
+                                },
+                                onToggleMonitoring = {
+                                    if (!voiceEnabled && voiceEnrolled) {
+                                        pendingVoiceAction = GuardianMeshService.ACTION_ENABLE_VOICE
+                                        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                                            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_VOICE))
+                                        else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                    } else if (voiceEnabled) {
+                                        context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_VOICE))
+                                        voiceEnabled = false
+                                    }
                                 }
-                            }
+                            )
                             Surface(color = Color(0xFFFFF8EC), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                                 Text("مهم: اكتشاف السقوط وبصمة الصوت خوارزميات مساعدة تحتاج إلى معايرة واختبار على الهاتف. عند تعذّر الكلام، يظل مسار السقوط وزر SOS اليدوي مستقلين عن بصمة الصوت.", color = Color(0xFF80643C), fontSize = 11.sp, lineHeight = 18.sp, modifier = Modifier.padding(15.dp))
                             }
@@ -339,6 +344,107 @@ private fun GuardianApplicationUi() {
                     Spacer(Modifier.height(12.dp))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun VoiceControlPanel(
+    enrolled: Boolean,
+    monitoring: Boolean,
+    serviceStatus: String,
+    onEnroll: () -> Unit,
+    onToggleMonitoring: () -> Unit
+) {
+    val sampleMatch = Regex("(\\d+)/4").find(serviceStatus)
+    val sampleCount = sampleMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+    val isDownloading = serviceStatus.contains("تنزيل نموذج الصوت") || serviceStatus.contains("تحميل نماذج الصوت")
+    val isCapturing = serviceStatus.contains("العينة") || serviceStatus.contains("تحدث") || serviceStatus.contains("بصمة")
+    val progress = (sampleCount / 4f).coerceIn(0f, 1f)
+
+    Surface(
+        color = White,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, Line),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(46.dp).clip(RoundedCornerShape(15.dp))
+                        .background(Brush.linearGradient(listOf(Navy, Teal))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("♫", color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("هوية الصوت", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        when {
+                            monitoring -> "المراقبة المحلية تعمل"
+                            enrolled -> "بصمة صاحب الحساب محفوظة"
+                            else -> "لم يتم تسجيل بصمة لهذا الهاتف"
+                        },
+                        color = if (monitoring || enrolled) Teal else Muted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                StatusPill(when { monitoring -> "مراقب"; enrolled -> "مسجل"; else -> "غير مسجل" }, monitoring || enrolled)
+            }
+
+            Text(
+                "سجّل صوت صاحب الحساب بأربع عينات منفصلة. التسجيل يعمل على الهاتف، ولا تُرفع التسجيلات الصوتية إلى الخادم.",
+                color = Muted, fontSize = 11.sp, lineHeight = 18.sp
+            )
+
+            if (isDownloading || isCapturing) {
+                Surface(color = Canvas, shape = RoundedCornerShape(15.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(17.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(9.dp))
+                            Text(
+                                if (isDownloading) "تجهيز نماذج الصوت على الهاتف" else "جاري تسجيل عينات بصمة الصوت",
+                                color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (sampleMatch != null) {
+                            LinearProgressIndicator(progress = progress, modifier = Modifier.fillMaxWidth())
+                            Text("العينات المسجلة: $sampleCount من 4", color = Teal, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(serviceStatus, color = Muted, fontSize = 10.sp, lineHeight = 16.sp)
+                    }
+                }
+            } else {
+                Text(
+                    if (enrolled) "يمكنك إعادة التسجيل لتحسين العينة الصوتية، أو تشغيل المراقبة عند الحاجة."
+                    else "اضغط تسجيل، ثم تحدث بجمل قصيرة مختلفة وبصوت طبيعي، وانتظر تأكيد اكتمال العينات.",
+                    color = Muted, fontSize = 10.sp, lineHeight = 17.sp
+                )
+            }
+
+            Button(
+                onClick = onEnroll,
+                modifier = Modifier.fillMaxWidth().height(49.dp),
+                shape = RoundedCornerShape(15.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Blue)
+            ) {
+                Text(if (enrolled) "إعادة تسجيل بصمة الصوت" else "تسجيل بصمة صاحب الحساب", fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = onToggleMonitoring,
+                enabled = enrolled || monitoring,
+                modifier = Modifier.fillMaxWidth().height(47.dp),
+                shape = RoundedCornerShape(15.dp)
+            ) {
+                Text(if (monitoring) "إيقاف المراقبة الصوتية" else "تشغيل المراقبة الصوتية", fontWeight = FontWeight.Bold)
+            }
+            Text(
+                "الاستغاثة اليدوية واكتشاف السقوط لا يعتمدان على تسجيل الصوت.",
+                color = Muted, fontSize = 10.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
