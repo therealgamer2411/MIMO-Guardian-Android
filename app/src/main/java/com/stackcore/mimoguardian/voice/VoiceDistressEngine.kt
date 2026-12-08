@@ -2,6 +2,7 @@ package com.stackcore.mimoguardian.voice
 
 import android.content.Context
 import org.json.JSONObject
+import org.json.JSONArray
 import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.SpeakerModel
@@ -32,7 +33,7 @@ class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Un
         speakerModel = SpeakerModel(speakerPath)
         recognizer = Recognizer(model, SAMPLE_RATE, speakerModel)
         recognizer?.setWords(true)
-        speech = SpeechService(recognizer, SAMPLE_RATE)
+        if (!enroll) runCatching {\n            recognizer?.setGrammar(JSONArray(listOf(\n                "الحقوني", "الحقني", "يا ناس الحقوني", "يا جماعة الحقوني", "حد يلحقني",\n                "ساعدوني", "ساعدني", "ساعدوني بسرعة", "انقذوني", "انقذني",\n                "انا في خطر", "انا محتاج مساعدة", "استغاثة", "نجدة",\n                "اطلبوا الشرطة", "اتصلوا بالشرطة"\n            )).toString())\n        }\n        speech = SpeechService(recognizer, SAMPLE_RATE)
         running.set(true)
         speech?.startListening(listener)
         onStatus(if (enroll) "تحدث الآن بجمل قصيرة؛ نحتاج أربع عينات واضحة لتسجيل صوتك" else "المراقبة الصوتية المحلية نشطة — لا يتم رفع الصوت إلى الإنترنت")
@@ -91,7 +92,7 @@ class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Un
     }
     private fun String.normalizeArabic() = lowercase(Locale.ROOT)
         .replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
-        .replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ى", "ي")
+        .replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ى", "ي").replace("ة", "ه")
         .replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
     private fun isDistressPhrase(text: String): Boolean = listOf(
         "الحقوني", "الحقني", "ساعدوني", "ساعدني", "استغاثه", "نجده",
