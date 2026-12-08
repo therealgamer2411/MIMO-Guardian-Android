@@ -2,36 +2,41 @@
 
 Independent Android-native Kotlin implementation by Stack Core Systems / Media First. The original hackathon repository is separate and is not modified by this project.
 
-## Current engineering foundation
+## Implemented foundation
 
-- Kotlin + Jetpack Compose Android application shell.
-- Room database for durable emergency records.
-- Emergency DAO and repository with transactional merge/write.
-- Versioned emergency envelope with stable SOS ID, origin, expiry, hop budget, state revision and timestamped location sequence.
-- Deterministic merge rules: stale location updates cannot replace newer fixes; stale status revisions cannot reactivate cancelled/resolved incidents.
-- Terminal state updates remain eligible for relay until expiry/hop limit, so cancellation/resolution can propagate.
-- Versioned JSON wire codec with a 64 KiB input/output bound.
+- Kotlin + Jetpack Compose application shell.
+- Room database, DAO and transactional repository for durable emergency records.
+- Room migration for persisted signed-envelope bytes.
+- Versioned emergency packet with stable SOS ID, expiry, hop budget, revisioned state and sequenced location.
+- Merge rules prevent stale location and stale status revisions from overwriting newer state.
+- Terminal status updates remain relayable until expiry/hop budget.
+- Android Keystore EC signing and RSA-OAEP/AES-256-GCM recipient-encryption primitives.
+- Signed envelope binds origin ID to SHA-256 public-key fingerprint.
+- Mutable hop count is excluded from the origin signature so relays can increment it without impersonating the origin; expiry and max-hop policy remain in the signed incident content.
+- Versioned JSON codec with packet and envelope size bounds.
+- Google Nearby Connections P2P Cluster adapter, bounded to 12 concurrent/pending peers.
+- Application-level store-and-forward router, duplicate suppression, persistent outgoing frames and replay on peer connection.
+- User-initiated connected-device foreground service and Arabic informational relay notifications.
+- Runtime permission policy and Bluetooth/Wi-Fi radio preflight; radios are not enabled programmatically.
 - Unit tests for first receipt, duplicate suppression, location ordering, expiry, terminal status revisions and hop increment.
-- GitHub Actions workflow configured for pushes to `main` and `android/**`, plus pull requests and manual dispatch.
 
-## Important security boundary
+## Security boundaries still open
 
-The current wire codec is serialization only. It does not authenticate a sender or encrypt victim data. The repository must not treat decoded packets as trusted. The persistent repository documents that packets must pass transport authentication before acceptance. Real signature verification, key provisioning, recipient encryption, replay protection and revocation are not implemented yet.
+- A valid self-signature proves integrity and key continuity, not real-world identity. Verified contact/key enrollment, trust decisions and revocation are not implemented.
+- Recipient encryption primitives exist, but key exchange, contact directory, and end-to-end recipient selection are not integrated.
+- The current relay hop count is mutable routing metadata. Deduplication and expiry reduce loops, but a malicious relay could rewrite hop count; a cryptographic per-hop proof chain is a future hardening item.
+- Rate limiting, abuse reporting and bounded database retention require further hardening before broad deployment.
 
-## Important transport boundary
+## Remaining milestones
 
-A multi-hop mesh is an application-level routing protocol built on top of peer-to-peer links. A nearby-connections SDK alone does not provide end-to-end multi-hop delivery, background availability or guaranteed delivery. Discovery, forwarding, acknowledgements, retry/backoff, deduplication, bounded queues and durable store-and-forward still need implementation and multi-device testing.
-
-## Next milestones
-
-1. Cryptographic identity and authenticated packet envelope; recipient encryption for sensitive details.
-2. Nearby device discovery and peer transport adapter.
-3. Multi-hop routing engine with ACKs, retries, TTL/hop budget and queue limits.
-4. Foreground service, user consent controls and Android background restrictions.
-5. Informational nearby-emergency notifications that do not require recipient interaction for relay.
-6. Sensor/location collection with explicit runtime permission and capability checks.
-7. Port Guardian detection logic from the original JavaScript implementation with parity fixtures.
-8. Multi-device field testing, battery profiling and failure-mode testing.
+1. Complete contact identity enrollment, key trust and revocation.
+2. Add authenticated recipient-key exchange and encrypted emergency detail workflow.
+3. Add emergency creation flow and live location updates with precise permission handling.
+4. Port Guardian detection logic from the original JavaScript implementation with parity fixtures.
+5. Add sensor collection, calibration, false-positive handling and battery-aware operation.
+6. Harden relay abuse controls, per-hop proof, queue retention and ACK/retry behavior.
+7. Validate foreground-service behavior and multi-hop propagation across several physical Android devices.
+8. Run battery, thermal, radio-loss, offline and force-stop tests.
 
 ## Build and verification
 
