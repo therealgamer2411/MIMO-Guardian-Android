@@ -14,6 +14,8 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.stackcore.mimoguardian.GuardianApplication
+import com.stackcore.mimoguardian.dispatch.EmergencyDispatchClient
+import com.stackcore.mimoguardian.dispatch.GuardianProfileStore
 import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
 import com.stackcore.mimoguardian.security.GuardianCrypto
 import com.stackcore.mimoguardian.sensor.GuardianSensorMonitor
@@ -161,6 +163,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             if (published) {
                 activeIncident = packet
                 startIncidentLocationTracking()
+                dispatchCloudReport(
+                    packet,
+                    "Sensor fusion detected free-fall (${candidate.freeFallDurationMs}ms), impact ${"%.2f".format(candidate.peakImpactG)}g, peak rotation ${"%.2f".format(candidate.peakAngularVelocityRadPerSec)}rad/s, then ${candidate.stillnessDurationMs}ms stillness. Heuristic score: ${(candidate.confidence * 100).toInt()}%. No cancellation was received."
+                )
             }
             notificationManager.cancel(FALL_NOTIFICATION_ID)
             updateServiceNotification(
@@ -182,8 +188,33 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             if (published) {
                 activeIncident = packet
                 startIncidentLocationTracking()
-                updateServiceNotification("تم إنشاء استغاثة يدوية — جارٍ تحديث الموقع عند توفره")
+                dispatchCloudReport(packet, "Manual SOS activated by the user. The emergency packet is also being relayed over the nearby MIMO Mesh.")
+                updateServiceNotification("تم إنشاء استغاثة يدوية — جارٍ تحديث الموقع والإبلاغ السحابي عند توفر الإنترنت")
             } else updateServiceNotification("تعذر إنشاء الاستغاثة اليدوية")
+        }
+    }
+
+    private fun dispatchCloudReport(packet: EmergencyPacket, summary: String) {
+        serviceScope.launch {
+            val profile = GuardianProfileStore(applicationContext).read()
+            if (profile.displayName.isBlank() || profile.email.isBlank()) {
+                updateServiceNotification("تم حفظ الاستغاثة وتمريرها عبر Mesh؛ أضف الاسم والبريد لتفعيل التقرير السحابي")
+                return@launch
+            }
+            val language = resources.configuration.locales[0]?.language ?: "ar"
+            val client = EmergencyDispatchClient()
+            val retryDelays = listOf(0L, 15_000L, 45_000L)
+            for ((index, waitMs) in retryDelays.withIndex()) {
+                if (waitMs > 0) delay(waitMs)
+                val sent = runCatching { client.send(packet, profile, language, summary) }.getOrDefault(false)
+                if (sent) {
+                    updateServiceNotification("تم إرسال تقرير الطوارئ السحابي بنجاح — رقم البلاغ ${packet.sosId.take(8)}")
+                    return@launch
+                }
+                if (index == retryDelays.lastIndex) {
+                    updateServiceNotification("تعذر الوصول إلى الإبلاغ السحابي؛ الاستغاثة محفوظة ومستمرة عبر Mesh")
+                }
+            }
         }
     }
 
