@@ -33,6 +33,13 @@ jobs:
         run: gradle --no-daemon --stacktrace :app:assembleDebug
       - name: Run unit tests
         run: gradle --no-daemon --stacktrace :app:testDebugUnitTest
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mimo-guardian-test-reports
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
