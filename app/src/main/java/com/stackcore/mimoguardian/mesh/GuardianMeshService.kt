@@ -130,9 +130,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         sensorMonitor = GuardianSensorMonitor(
             applicationContext,
             onPossibleFall = { candidate -> onPossibleFall(candidate) },
-            onUnavailable = { updateServiceNotification("هذا الهاتف لا يوفر مستشعر تسارع مناسبًا") }
+            onUnavailable = { updateServiceNotification("هذا الهاتف لا يوفر مستشعر تسارع مناسبًا") },
+            onStatus = { status -> updateServiceNotification(status) }
         ).also { monitor ->
-            if (monitor.start()) updateServiceNotification("اكتشاف الحركة مفعّل — المراقبة محلية على الهاتف")
+            if (monitor.start()) updateServiceNotification("محرك تحليل المستشعرات يعمل محليًا")
             else sensorMonitor = null
         }
     }
@@ -144,8 +145,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     private fun onPossibleFall(candidate: PossibleFallCandidate) {
-        if (pendingFallJob?.isActive == true) return
-        showFallCountdown()
+        if (pendingFallJob?.isActive == true || activeIncident?.status == EmergencyStatus.ACTIVE) return
+        showFallCountdown(candidate)
         pendingFallJob = serviceScope.launch {
             delay(FALL_CONFIRMATION_WINDOW_MS)
             if (!isActive || !::router.isInitialized) return@launch
@@ -160,7 +161,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             }
             notificationManager.cancel(FALL_NOTIFICATION_ID)
             updateServiceNotification(
-                if (published) "تم إنشاء استغاثة سقوط وإدخالها في شبكة الترحيل"
+                if (published) "تم إرسال استغاثة السقوط — بدأ تحديث الموقع والتمرير عبر Mesh"
                 else "تعذر إنشاء استغاثة السقوط — تحقق من حالة الشبكة"
             )
             pendingFallJob = null
@@ -247,7 +248,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         activeIncident = null
     }
 
-    private fun showFallCountdown() {
+    private fun showFallCountdown(candidate: PossibleFallCandidate) {
         val cancelIntent = Intent(this, GuardianMeshService::class.java).setAction(ACTION_CANCEL_FALL)
         val cancelPendingIntent = PendingIntent.getService(
             this, FALL_CANCEL_REQUEST, cancelIntent,
@@ -256,9 +257,9 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         val notification = NotificationCompat.Builder(this, EMERGENCY_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle("هل تعرضت لسقوط؟")
-            .setContentText("سيتم إنشاء استغاثة بعد 20 ثانية إذا لم تلغِ التنبيه.")
+            .setContentText("اشتباه سقوط (${(candidate.confidence * 100).toInt()}%) — استغاثة بعد 20 ثانية إن لم تُلغِ.")
             .setStyle(NotificationCompat.BigTextStyle().bigText(
-                "رصد الهاتف نمط حركة قد يشير إلى سقوط. إذا كنت بخير، اضغط «أنا بخير» لإلغاء الاستغاثة. إذا لم يحدث تفاعل، سيُنشئ الهاتف رسالة استغاثة ويمررها عبر الشبكة."
+                "حلّل MIMO نمطًا يجمع سقوطًا حرًا واصطدامًا ثم سكونًا، بدرجة اشتباه ${(candidate.confidence * 100).toInt()}%. إذا كنت بخير اضغط «أنا بخير». إذا لم يحدث تفاعل خلال 20 ثانية، سيُنشئ الهاتف استغاثة سقوط ويربطها بمشاركة الموقع ثم يمررها عبر Mesh تلقائيًا."
             ))
             .addAction(0, "أنا بخير — إلغاء", cancelPendingIntent)
             .setAutoCancel(false)
