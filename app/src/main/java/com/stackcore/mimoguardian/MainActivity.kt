@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.stackcore.mimoguardian.mesh.GuardianMeshService
 import com.stackcore.mimoguardian.platform.GuardianPermissionPolicy
+import com.stackcore.mimoguardian.ui.TrustedContactsDialog
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
 private fun GuardianHome() {
     val context = LocalContext.current
     var relayEnabled by remember { mutableStateOf(false) }
+    var showTrustedContacts by remember { mutableStateOf(false) }
     var fallEnabled by remember { mutableStateOf(false) }
     var enableFallAfterPermission by remember { mutableStateOf(false) }
     val manualSosLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -69,6 +71,10 @@ private fun GuardianHome() {
                 enableFallAfterPermission = false
             } else startRelay()
         }
+    }
+
+    if (showTrustedContacts) {
+        TrustedContactsDialog(onDismiss = { showTrustedContacts = false })
     }
 
     MaterialTheme {
@@ -174,6 +180,10 @@ private fun GuardianHome() {
                     ) {
                         Text("إيقاف اكتشاف السقوط")
                     }
+                }
+
+                OutlinedButton(onClick = { showTrustedContacts = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("إدارة جهات الاتصال الموثوقة")
                 }
 
                 Text(
