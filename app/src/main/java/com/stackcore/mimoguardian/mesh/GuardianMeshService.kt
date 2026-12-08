@@ -137,10 +137,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         }
         val notification = NotificationCompat.Builder(this, EMERGENCY_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setContentTitle("استغاثة قريبة — $kindText")
+            .setContentTitle("استغاثة عبر شبكة MIMO Guardian — $kindText")
             .setContentText("هاتفك يمرر طلب الاستغاثة تلقائيًا إلى أجهزة أخرى. لا يلزمك أي إجراء.")
             .setStyle(NotificationCompat.BigTextStyle().bigText(
-                "وصلت رسالة استغاثة إلى هاتفك. سيواصل هاتفك تمريرها تلقائيًا إلى أجهزة أخرى حتى تصل إلى جهاز متصل. لا يلزمك قبول الرسالة أو الضغط على أي زر."
+                "وصلت رسالة استغاثة عبر شبكة MIMO Guardian. سيواصل هاتفك تمريرها تلقائيًا إلى أجهزة أخرى. لا يلزمك قبول الرسالة أو الضغط على أي زر."
             ))
             .setAutoCancel(true)
             .build()
