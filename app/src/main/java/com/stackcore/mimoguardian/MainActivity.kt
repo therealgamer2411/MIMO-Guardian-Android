@@ -275,8 +275,19 @@ private fun GuardianApplicationUi() {
                                 context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_STOP))
                                 relayEnabled = false; fallEnabled = false; voiceEnabled = false
                             }
-                            FeatureCard("البلوتوث", "يلزم تفعيله لاكتشاف الأجهزة القريبة.", if (bluetoothEnabled) "مفعّل" else "تفعيل البلوتوث", bluetoothEnabled) {
+                            FeatureCard("البلوتوث", "الاتصال القريب يعتمد على Bluetooth. لا يلزم تشغيل Wi-Fi يدويًا؛ يتولى Android وNearby اختيار وسيلة النقل المتاحة.", if (bluetoothEnabled) "مفعّل" else "تفعيل البلوتوث", bluetoothEnabled) {
                                 if (!bluetoothEnabled) enableBluetoothLauncher.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                            }
+                            FeatureCard("إعادة اكتشاف الأجهزة", "أعد تشغيل الإعلان والبحث عن الأجهزة القريبة إذا لم يظهر هاتف آخر بعد تفعيل البلوتوث.", "إعادة المحاولة", relayEnabled) {
+                                ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_START))
+                                serviceStatus = "جارٍ إعادة تشغيل اكتشاف الأجهزة القريبة..."
+                            }
+                            Surface(color = White, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("تشخيص الاتصال", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Text(if (!bluetoothEnabled) "البلوتوث متوقف. فعّله أولًا، وسيعيد التطبيق المحاولة تلقائيًا." else if (connectedPeerCount > 0) "تم الاتصال بـ $connectedPeerCount جهاز قريب." else "البلوتوث يعمل، لكن لا يوجد جهاز قريب متصل حاليًا. تأكد من تشغيل التطبيق على الهاتف الآخر ومنح الصلاحيات.", color = Muted, fontSize = 11.sp, lineHeight = 18.sp)
+                                    Text(serviceStatus, color = Blue, fontSize = 10.sp, lineHeight = 16.sp)
+                                }
                             }
                             ActionTile("شرح التمرير متعدد القفزات", "كيف ينتقل البلاغ بين الأجهزة؟", "↗") { showDemo = true }
                         }
@@ -359,7 +370,7 @@ private fun VoiceControlPanel(
     val sampleMatch = Regex("(\\d+)/4").find(serviceStatus)
     val sampleCount = sampleMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
     val isDownloading = serviceStatus.contains("تنزيل نموذج الصوت") || serviceStatus.contains("تحميل نماذج الصوت")
-    val isCapturing = serviceStatus.contains("العينة") || serviceStatus.contains("تحدث") || serviceStatus.contains("بصمة")
+    val isCapturing = serviceStatus.contains("العينة") || serviceStatus.contains("تحدث الآن") || serviceStatus.contains("تحدث بوضوح") || serviceStatus.contains("سماع الكلام")
     val progress = (sampleCount / 4f).coerceIn(0f, 1f)
 
     Surface(
@@ -475,8 +486,18 @@ private fun HeroEmergencyCard(protected: Boolean, onSos: () -> Unit) {
             }
             Text("لست وحدك\nوقت الطوارئ.", color = White, fontSize = 27.sp, lineHeight = 35.sp, fontWeight = FontWeight.ExtraBold)
             Text("أرسل استغاثة يدوية، أو فعّل الحماية التلقائية بالسقوط والصوت.", color = Color(0xFFC1D0DC), fontSize = 12.sp, lineHeight = 19.sp)
-            Button(onClick = onSos, modifier = Modifier.fillMaxWidth().height(58.dp), shape = RoundedCornerShape(17.dp), colors = ButtonDefaults.buttonColors(containerColor = Danger)) {
-                Text("طلب المساعدة الآن  •  SOS", color = White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(142.dp).clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(Color(0xFFFFA2A2), Danger, Color(0xFF8F2634))))
+                        .clickable(onClick = onSos),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text("SOS", color = White, fontSize = 34.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                        Text("طلب المساعدة", color = White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
             Text("استخدم زر الاستغاثة عند الحاجة الفعلية فقط", color = Color(0xFFB9C9D6), fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
