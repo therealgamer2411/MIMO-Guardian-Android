@@ -35,7 +35,7 @@ class EmergencyPacketMergerTest {
         assertEquals(1, shorter.packet?.hopCount)
     }
 
-    @Test fun newerRevisionReplacesSnapshotAndKeepsShortestRoute() {
+    @Test fun newerRevisionReplacesSnapshotWithItsOwnAuthenticatedRoute() {
         val current = packet(
             hopCount = 2,
             location = LocationFix(25.0, 32.0, 15f, 100, 1)
@@ -50,7 +50,7 @@ class EmergencyPacketMergerTest {
         assertTrue(result.changed)
         assertEquals(1L, result.packet?.revision)
         assertEquals(2L, result.packet?.location?.sequence)
-        assertEquals(2, result.packet?.hopCount)
+        assertEquals(3, result.packet?.hopCount)
     }
 
     @Test fun olderRevisionCannotReactivateCancelledIncident() {
