@@ -39,15 +39,18 @@ class GuardianProfileStore(context: Context) {
         val legacyName = preferences.getString(LEGACY_KEY_NAME, "").orEmpty()
         val legacyEmail = preferences.getString(LEGACY_KEY_EMAIL, "").orEmpty()
         if (legacyName.isNotBlank() || legacyEmail.isNotBlank()) {
-            runCatching { writeEncrypted(GuardianEmergencyProfile(legacyName, legacyEmail)) }
-                .onSuccess {
-                    preferences.edit()
-                        .remove(LEGACY_KEY_NAME)
-                        .remove(LEGACY_KEY_EMAIL)
-                        .apply()
-                }
+            val migrated = runCatching { writeEncrypted(GuardianEmergencyProfile(legacyName, legacyEmail)) }.isSuccess
+            if (migrated) {
+                preferences.edit()
+                    .remove(LEGACY_KEY_NAME)
+                    .remove(LEGACY_KEY_EMAIL)
+                    .apply()
+                return GuardianEmergencyProfile(legacyName, legacyEmail)
+            }
+            // Do not expose or continue using plaintext legacy values if encryption fails.
+            return GuardianEmergencyProfile("", "")
         }
-        return GuardianEmergencyProfile(legacyName, legacyEmail)
+        return GuardianEmergencyProfile("", "")
     }
 
     @Synchronized
