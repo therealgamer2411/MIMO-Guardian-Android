@@ -150,6 +150,8 @@ class NearbyMeshTransport(
         }
     }
 
+    fun connectedPeerCount(): Int = synchronized(connectedEndpoints) { connectedEndpoints.size }
+
     fun sendTo(endpointId: String, bytes: ByteArray) {
         require(bytes.size <= 72 * 1024) { "Mesh payload exceeds 72 KiB limit" }
         val isConnected = synchronized(connectedEndpoints) { endpointId in connectedEndpoints }
