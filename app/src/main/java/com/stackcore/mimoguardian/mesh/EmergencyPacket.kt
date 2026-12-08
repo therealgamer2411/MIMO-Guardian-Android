@@ -98,13 +98,17 @@ object EmergencyPacketMerger {
             if (!sameOriginSnapshot) {
                 return Result(current, false, false, "conflicting signed snapshot at same revision")
             }
+            if (incoming.hopCount != current.hopCount) {
+                // Keep the first authenticated route for this revision. This prevents
+                // a later duplicate from resetting or cycling the hop counter.
+                return Result(current, false, false, "duplicate route with different hop count ignored")
+            }
         }
 
         // A route proof belongs to one exact signed revision; never mix route metadata across revisions.
         val next = when {
             incoming.revision > current.revision -> incoming
             incoming.revision < current.revision -> current
-            incoming.hopCount < current.hopCount -> incoming
             else -> current
         }
         val changed = !sameSnapshotAndRoute(next, current)
