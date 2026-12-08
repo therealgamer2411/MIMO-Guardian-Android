@@ -52,6 +52,7 @@ private fun GuardianHome() {
     var fallEnabled by remember { mutableStateOf(false) }
     var enableFallAfterPermission by remember { mutableStateOf(false) }
     var showEmergencyProfile by remember { mutableStateOf(false) }
+    var showDemoDialog by remember { mutableStateOf(false) }
     val profileStore = remember { GuardianProfileStore(context) }
     var profileName by remember { mutableStateOf(profileStore.read().displayName) }
     var profileEmail by remember { mutableStateOf(profileStore.read().email) }
@@ -85,6 +86,26 @@ private fun GuardianHome() {
 
     if (showTrustedContacts) {
         TrustedContactsDialog(onDismiss = { showTrustedContacts = false })
+    }
+
+    if (showDemoDialog) {
+        AlertDialog(
+            onDismissRequest = { showDemoDialog = false },
+            title = { Text("محاكاة توضيحية لشبكة MIMO Mesh") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("هذا عرض توضيحي ببيانات افتراضية فقط. لا ينشئ استغاثة ولا يرسل أي بيانات إلى الإنترنت أو إلى جهات الطوارئ.")
+                    Text("1. الجهاز A ينشئ البلاغ ويحفظه محليًا.")
+                    Text("2. الجهاز B يستقبل الرسالة ويتحقق من سلامتها ثم يحتفظ بها.")
+                    Text("3. الجهاز C يستقبل الرسالة بعد إعادة تمريرها من B.")
+                    Text("4. عند انقطاع الاتصال، يحتفظ الجهاز الوسيط بالرسالة لإعادة المحاولة عند عودة الاتصال.")
+                    Text("ملاحظة: هذه محاكاة لشرح المبدأ وليست اختبار اتصال فعلي بين ثلاثة هواتف.", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDemoDialog = false }) { Text("إغلاق") }
+            }
+        )
     }
 
     if (showEmergencyProfile) {
@@ -129,6 +150,10 @@ private fun GuardianHome() {
                      "Multi-sensor fall analysis; suspected events start a 20-second cancellation window before SOS publication"
                 )
 
+                OutlinedButton(onClick = { showDemoDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("عرض محاكاة آمنة لمسار A → B → C")
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = {
                         val required = (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct()
@@ -142,7 +167,7 @@ private fun GuardianHome() {
                             manualSosLauncher.launch(missingLocation.toTypedArray())
                         }
                     }) {
-                        Text("إرسال استغاثة تجريبية")
+                        Text("إرسال استغاثة فعلية")
                     }
                 }
 
