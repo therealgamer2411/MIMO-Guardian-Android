@@ -46,7 +46,7 @@ class FallDetectionEngine(
         lastSampleAt = elapsedMs
         if (elapsedMs < cooldownUntil) return null
 
-        val magnitudeG = sqrt(x * x + y * y + z * z) / GRAVITY_EARTH
+        val magnitudeG = sqrt(x.toDouble() * x.toDouble() + y.toDouble() * y.toDouble() + z.toDouble() * z.toDouble()) / GRAVITY_EARTH
         val activeImpactAt = impactAt
 
         if (activeImpactAt == null) {
