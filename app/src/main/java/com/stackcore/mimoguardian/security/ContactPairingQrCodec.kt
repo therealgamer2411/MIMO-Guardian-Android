@@ -1,6 +1,5 @@
 package com.stackcore.mimoguardian.security
 
-import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -11,8 +10,8 @@ data class ContactPairingPayload(
 )
 
 /**
- * QR payload transport only. Scanning never silently establishes trust:
- * callers must show the fingerprint and ask for an independent comparison.
+ * Compact, versioned QR transport. Parsing never establishes trust:
+ * callers must display the fingerprint and require independent comparison.
  */
 object ContactPairingQrCodec {
     private const val PREFIX = "MIMO-GUARDIAN-CONTACT:"
@@ -20,28 +19,30 @@ object ContactPairingQrCodec {
 
     fun create(displayName: String, publicKeyX509: ByteArray): String {
         require(publicKeyX509.isNotEmpty() && publicKeyX509.size <= 4096)
-        val safeName = displayName.trim().take(48).ifBlank { "MIMO Guardian contact" }
+        val safeName = displayName.trim().replace(Regex("[\\r\\n|]"), " ")
+            .take(48).ifBlank { "MIMO Guardian contact" }
         val fingerprint = EmergencyEnvelopeAuthenticator.fingerprint(publicKeyX509)
-        val json = JSONObject()
-            .put("v", 1)
-            .put("name", safeName)
-            .put("fingerprint", fingerprint)
-            .put("publicKey", Base64.getEncoder().encodeToString(publicKeyX509))
-            .toString()
+        val payload = listOf(
+            "1",
+            safeName,
+            fingerprint,
+            Base64.getEncoder().encodeToString(publicKeyX509)
+        ).joinToString("\n")
         return PREFIX + Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(json.toByteArray(Charsets.UTF_8))
+            .encodeToString(payload.toByteArray(Charsets.UTF_8))
     }
 
     fun parse(raw: String): ContactPairingPayload {
         require(raw.length <= MAX_QR_CHARS) { "Pairing QR is too large" }
         require(raw.startsWith(PREFIX)) { "This is not a MIMO Guardian contact QR" }
         val decoded = Base64.getUrlDecoder().decode(raw.removePrefix(PREFIX))
-        val json = JSONObject(decoded.toString(Charsets.UTF_8))
-        require(json.getInt("v") == 1) { "Unsupported contact QR version" }
-        val name = json.getString("name").trim().take(48).ifBlank { "MIMO Guardian contact" }
-        val key = Base64.getDecoder().decode(json.getString("publicKey"))
+        val fields = decoded.toString(Charsets.UTF_8).split("\n", limit = 4)
+        require(fields.size == 4 && fields[0] == "1") { "Unsupported or malformed contact QR" }
+        val name = fields[1].trim().take(48).ifBlank { "MIMO Guardian contact" }
+        val key = Base64.getDecoder().decode(fields[3])
         require(key.isNotEmpty() && key.size <= 4096) { "Invalid public key size" }
-        val suppliedFingerprint = json.getString("fingerprint").lowercase()
+        val suppliedFingerprint = fields[2].lowercase()
+        require(suppliedFingerprint.matches(Regex("[0-9a-f]{64}"))) { "Invalid fingerprint format" }
         val calculated = EmergencyEnvelopeAuthenticator.fingerprint(key)
         require(MessageDigest.isEqual(
             suppliedFingerprint.toByteArray(Charsets.US_ASCII),
