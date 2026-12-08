@@ -92,8 +92,8 @@ private fun GuardianHome() {
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = {
-                        val locationPermissions = GuardianPermissionPolicy.locationPermissions()
-                        val missingLocation = GuardianPermissionPolicy.missing(context, locationPermissions)
+                        val required = (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct()
+                        val missingLocation = GuardianPermissionPolicy.missing(context, required.toTypedArray())
                         if (missingLocation.isEmpty()) {
                             ContextCompat.startForegroundService(
                                 context,
