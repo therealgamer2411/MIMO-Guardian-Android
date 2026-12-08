@@ -28,12 +28,33 @@ class VoiceModelInstaller(context: Context) {
     }
     private fun downloadAndExtract(url: String, archive: File, destination: File, label: String, onProgress: (String) -> Unit) {
         onProgress(label)
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 20000; readTimeout = 60000; instanceFollowRedirects = true }
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 20000; readTimeout = 120000; instanceFollowRedirects = true }
         try {
             connection.connect()
             check(connection.responseCode in 200..299) { "تعذر تنزيل نموذج الصوت: HTTP ${connection.responseCode}" }
             val temp = File(archive.parentFile, archive.name + ".part")
-            BufferedInputStream(connection.inputStream).use { input -> FileOutputStream(temp).use { output -> input.copyTo(output) } }
+            val expectedBytes = connection.contentLengthLong
+            BufferedInputStream(connection.inputStream).use { input ->
+                FileOutputStream(temp).use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE * 8)
+                    var copied = 0L
+                    var lastReported = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        copied += count
+                        if (copied - lastReported >= 4L * 1024L * 1024L) {
+                            lastReported = copied
+                            val downloadedMb = copied / (1024 * 1024)
+                            val totalLabel = if (expectedBytes > 0) " من ${expectedBytes / (1024 * 1024)} ميجابايت" else " ميجابايت"
+                            onProgress("تنزيل نموذج الصوت: ${downloadedMb}${totalLabel}")
+                        }
+                    }
+                    output.fd.sync()
+                    if (expectedBytes > 0) check(copied == expectedBytes) { "اكتمل تنزيل النموذج بشكل غير صحيح (${copied}/${expectedBytes} بايت)" }
+                }
+            }
             check(temp.length() > 1_000_000L) { "ملف نموذج الصوت غير مكتمل" }
             archive.delete()
             check(temp.renameTo(archive)) { "تعذر حفظ ملف النموذج" }
