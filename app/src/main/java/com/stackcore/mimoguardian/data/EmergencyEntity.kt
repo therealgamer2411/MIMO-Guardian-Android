@@ -3,7 +3,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.stackcore.mimoguardian.mesh.*
-@Entity(tableName = "emergencies", indices = [Index("expiresAtEpochMs"), Index("status")])
+@Entity(tableName = "emergencies", indices = [Index(value = ["expiresAtEpochMs"]), Index(value = ["status"])])
 data class EmergencyEntity(
  @PrimaryKey val sosId:String, val originId:String, val kind:String,
  val createdAtEpochMs:Long, val expiresAtEpochMs:Long, val hopCount:Int, val maxHops:Int,
