@@ -38,6 +38,7 @@ class EmergencyRepository(private val db:GuardianDatabase){
  suspend fun getStoredEnvelope(id:String):StoredEmergencyEnvelope? =
   dao.find(id)?.let { StoredEmergencyEnvelope(it.toPacket(),it.signedEnvelopeBytes) }
  suspend fun active(now:Long)=dao.active(now).map{it.toPacket()}
+ suspend fun activeForOrigin(originId:String,now:Long)=dao.activeForOrigin(originId,now).map{it.toPacket()}
  suspend fun pendingForRelay(now:Long)=dao.pendingRelay(now).map{it.toPacket()}
  suspend fun pendingEnvelopes(now:Long)=dao.pendingRelay(now).map{
   StoredEmergencyEnvelope(it.toPacket(),it.signedEnvelopeBytes)
