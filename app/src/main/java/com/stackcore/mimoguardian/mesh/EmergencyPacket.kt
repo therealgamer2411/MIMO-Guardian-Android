@@ -85,19 +85,18 @@ object EmergencyPacketMerger {
         val nextHopCount = maxOf(current.hopCount, incoming.hopCount)
         val incomingIsNewer = incoming.revision > current.revision
 
-        val next = if (incomingIsNewer) {
+        if (incomingIsNewer) {
             val currentLocationSequence = current.location?.sequence ?: -1L
             val incomingLocationSequence = incoming.location?.sequence ?: -1L
-            current.copy(
-                hopCount = nextHopCount,
-                location = if (incomingLocationSequence >= currentLocationSequence) {
-                    incoming.location
-                } else current.location,
-                status = incoming.status,
-                revision = incoming.revision,
-                updatedAtEpochMs = maxOf(current.updatedAtEpochMs, incoming.updatedAtEpochMs),
-                opaqueEncryptedDetails = incoming.opaqueEncryptedDetails ?: current.opaqueEncryptedDetails
-            )
+            if (incoming.updatedAtEpochMs < current.updatedAtEpochMs ||
+                incomingLocationSequence < currentLocationSequence
+            ) {
+                return Result(current, false, false, "signed snapshot regresses timestamp or location sequence")
+            }
+        }
+
+        val next = if (incomingIsNewer) {
+            incoming.copy(hopCount = nextHopCount)
         } else {
             current.copy(hopCount = nextHopCount)
         }
