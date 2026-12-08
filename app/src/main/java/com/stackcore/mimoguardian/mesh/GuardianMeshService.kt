@@ -15,6 +15,7 @@ import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
 import com.stackcore.mimoguardian.security.GuardianCrypto
 import com.stackcore.mimoguardian.sensor.GuardianSensorMonitor
 import com.stackcore.mimoguardian.sensor.PossibleFallCandidate
+import com.stackcore.mimoguardian.platform.GuardianLocationTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,6 +33,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private lateinit var notificationManager: NotificationManager
     private var sensorMonitor: GuardianSensorMonitor? = null
     private var pendingFallJob: Job? = null
+    private var locationTracker: GuardianLocationTracker? = null
+    private var activeIncident: EmergencyPacket? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -43,12 +46,14 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopFallMonitoring()
+                stopIncidentLocationTracking()
                 stopTransport()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_CANCEL_FALL -> cancelPendingFall()
+            ACTION_MANUAL_SOS -> publishManualSos()
             ACTION_DISABLE_FALL -> stopFallMonitoring()
             ACTION_ENABLE_FALL -> {
                 startRelay()
@@ -118,6 +123,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 EmergencyEnvelopeAuthenticator(GuardianCrypto())
             ).possibleFall(now)
             val published = router.publish(packet, now)
+            if (published) {
+                activeIncident = packet
+                startIncidentLocationTracking()
+            }
             notificationManager.cancel(FALL_NOTIFICATION_ID)
             updateServiceNotification(
                 if (published) "تم إنشاء استغاثة سقوط وإدخالها في شبكة الترحيل"
@@ -125,6 +134,50 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             )
             pendingFallJob = null
         }
+    }
+
+
+    private fun publishManualSos() {
+        if (!::router.isInitialized) startRelay()
+        serviceScope.launch {
+            if (!::router.isInitialized) return@launch
+            val now = System.currentTimeMillis()
+            val packet = EmergencyPacketFactory(EmergencyEnvelopeAuthenticator(GuardianCrypto())).manualSos(now)
+            val published = router.publish(packet, now)
+            if (published) {
+                activeIncident = packet
+                startIncidentLocationTracking()
+                updateServiceNotification("تم إنشاء استغاثة يدوية — جارٍ تحديث الموقع عند توفره")
+            } else updateServiceNotification("تعذر إنشاء الاستغاثة اليدوية")
+        }
+    }
+
+    private fun startIncidentLocationTracking() {
+        if (locationTracker != null) return
+        locationTracker = GuardianLocationTracker(applicationContext, onLocation = { fix ->
+            serviceScope.launch {
+                val current = activeIncident ?: return@launch
+                if (!::router.isInitialized || current.status != EmergencyStatus.ACTIVE) return@launch
+                try {
+                    val factory = EmergencyPacketFactory(EmergencyEnvelopeAuthenticator(GuardianCrypto()))
+                    val updated = factory.withLocationUpdate(current, fix)
+                    if (router.publish(updated, System.currentTimeMillis())) {
+                        activeIncident = updated
+                        updateServiceNotification("تم تحديث موقع الاستغاثة")
+                    }
+                } catch (error: Exception) {
+                    updateServiceNotification("تعذر تحديث موقع الاستغاثة: ${error.message ?: "خطأ غير معروف"}")
+                }
+            }
+        }, onUnavailable = {
+            updateServiceNotification("الموقع غير متاح حاليًا — ستظل الاستغاثة تعمل دون تحديث موقع جديد")
+        }).also { tracker -> if (!tracker.start()) locationTracker = null }
+    }
+
+    private fun stopIncidentLocationTracking() {
+        locationTracker?.stop()
+        locationTracker = null
+        activeIncident = null
     }
 
     private fun showFallCountdown() {
@@ -229,6 +282,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
 
     override fun onDestroy() {
         stopFallMonitoring()
+        stopIncidentLocationTracking()
         stopTransport()
         serviceScope.cancel()
         super.onDestroy()
@@ -242,6 +296,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         const val ACTION_ENABLE_FALL = "com.stackcore.mimoguardian.mesh.ENABLE_FALL"
         const val ACTION_DISABLE_FALL = "com.stackcore.mimoguardian.mesh.DISABLE_FALL"
         const val ACTION_CANCEL_FALL = "com.stackcore.mimoguardian.mesh.CANCEL_FALL"
+        const val ACTION_MANUAL_SOS = "com.stackcore.mimoguardian.mesh.MANUAL_SOS"
         private const val SERVICE_CHANNEL = "guardian_mesh_service"
         private const val EMERGENCY_CHANNEL = "guardian_emergency_alerts"
         private const val SERVICE_NOTIFICATION_ID = 4101
