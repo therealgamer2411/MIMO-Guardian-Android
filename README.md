@@ -20,17 +20,18 @@ MIMO Guardian هو تطبيق Android أصلي مبني بلغة Kotlin وJetpac
 - ملف طوارئ للمستخدم وإرسال تقرير سحابي عبر واجهة وسيطة.
 - مساعد إسعافات أولية وإرشادات محلية.
 
-## الواجهة وتجربة الاستخدام
+## نماذج الذكاء الصوتي
 
-- تصميم عربي واضح بألوان هادئة وتباين مرتفع.
-- أيقونة تطبيق تكيفية مخصصة تدعم شاشات Android الحديثة.
-- زر SOS بارز ومخصص لطلب المساعدة.
-- تقسيم الوظائف إلى صفحات لتسهيل الوصول إلى إعدادات الشبكة والحماية والبيانات الشخصية.
-- توضيح حالة كل مسار بدل عرض أزرار تشغيل غير مرتبطة بحالته.
+- يتضمن ملف APK أرشيف نموذج التعرف الصوتي ونموذج بصمة المتحدث؛ لا يطلب التطبيق من المستخدم تنزيل أي نموذج أو اختيار ملف.
+- يقوم التطبيق بفك الأرشيفين تلقائيًا إلى مساحة التطبيق الخاصة عند أول تشغيل لميزة الصوت، ثم يعيد استخدام الملفات المحلية في التشغيلات التالية.
+- تنزيل النموذجين يحدث أثناء بناء APK فقط، من مستودع Vosk الرسمي؛ لا يجري تنزيلهما على هاتف المستخدم.
+- يحتاج بناء APK من المصدر إلى اتصال بالإنترنت حتى يتمكن Gradle من جلب أرشيفي النموذجين.
+- نموذج التعرف العربي المستخدم حاليًا هو نموذج Vosk العربي التونسي الصغير؛ لم يتم إثبات دقته للهجة المصرية بعد، ويجب قياسه على تسجيلات استغاثة مصرية واقعية قبل الاعتماد عليه.
+- معالجة الصوت والتحقق من المتحدث محليان على الهاتف، ولا يتطلبان إرسال الصوت إلى خادم.
 
 ## البناء
 
-يستخدم المشروع JDK 17 وGradle وJetpack Compose وRoom. يتم البناء عبر GitHub Actions، ويُرفع ملف APK كأثر تنزيل عند نجاح مسار البناء.
+يستخدم المشروع JDK 17 وGradle وJetpack Compose وRoom. يقوم Gradle بجلب أرشيفي النموذجين والتحقق من وجود ملفات النموذج الأساسية ثم يضمّنهما في أصول التطبيق قبل بناء APK. يتم البناء عبر GitHub Actions، ويُرفع ملف APK كأثر تنزيل عند نجاح مسار البناء.
 
 ## حدود التشغيل والسلامة
 
@@ -50,4 +51,4 @@ Copyright © Mohamed Abdallah. All rights reserved.
 
 ## Android onboarding update
 
-The `.mimo` first-run setup validates the profile, device permissions and location readiness, and securely enrolls a voiceprint when one is not already present. Manual SOS and fall detection remain independent of voice enrollment.
+The .mimo first-run setup validates the profile, device permissions and location readiness, and securely enrolls a voiceprint when one is not already present. Manual SOS and fall detection remain independent of voice enrollment.
