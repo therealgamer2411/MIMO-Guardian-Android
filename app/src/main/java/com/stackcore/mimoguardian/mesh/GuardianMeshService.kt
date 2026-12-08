@@ -231,7 +231,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                     return@launch
                 }
                 lastFailure = result.message
-                if (result.httpCode in 400..499 && result.httpCode != 429) break
+                if (result.httpCode?.let { it in 400..499 && it != 429 } == true) break
             }
             updateServiceNotification("تعذر الإبلاغ السحابي: ${lastFailure.take(90)}. الاستغاثة محفوظة ومستمرة عبر Mesh")
         }
