@@ -16,9 +16,15 @@ class EmergencyRepository(private val db:GuardianDatabase){
   now:Long,
   signedEnvelopeBytes:ByteArray?=null
  ):EmergencyAcceptResult=db.withTransaction {
-  val merged=EmergencyPacketMerger.merge(dao.find(packet.sosId)?.toPacket(),packet,now)
+  val existing=dao.find(packet.sosId)
+  if(existing==null) {
+   val recent=dao.recentOriginCount(packet.originId,now-10*60*1000L,now)
+   if(recent>=10) return@withTransaction EmergencyAcceptResult(false,false,"origin rate limit")
+  }
+  val merged=EmergencyPacketMerger.merge(existing?.toPacket(),packet,now)
   if(merged.changed && merged.packet!=null) {
    dao.put(EmergencyEntity.from(merged.packet,signedEnvelopeBytes))
+   dao.trimToMax(MAX_STORED_EMERGENCIES)
   }
   EmergencyAcceptResult(merged.isFirstReceipt,merged.changed,merged.rejectedReason)
  }
@@ -35,4 +41,8 @@ class EmergencyRepository(private val db:GuardianDatabase){
  }
  suspend fun pruneExpired(now:Long)=dao.deleteExpired(now)
  suspend fun activeCount(now:Long)=dao.activeCount(now)
+
+ companion object {
+  private const val MAX_STORED_EMERGENCIES=1000
+ }
 }
