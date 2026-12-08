@@ -15,7 +15,7 @@ import kotlin.math.sqrt
 
 class VoiceBiometricStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("mimo_voice_identity", Context.MODE_PRIVATE)
-    @Synchronized fun hasProfile() = !prefs.getString(KEY_PROFILE, null).isNullOrBlank()
+    @Synchronized fun hasProfile(): Boolean = readProfileVector() != null
     @Synchronized fun save(vectors: List<FloatArray>) {
         require(vectors.size >= MIN_ENROLLMENT_UTTERANCES)
         val size = vectors.first().size
@@ -31,6 +31,11 @@ class VoiceBiometricStore(context: Context) {
         prefs.edit().putString(KEY_PROFILE, Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)).apply()
     }
     @Synchronized fun similarity(candidate: FloatArray): Float? {
+        val enrolled = readProfileVector() ?: return null
+        if (candidate.size != enrolled.size) return null
+        return cosine(enrolled, candidate)
+    }
+    private fun readProfileVector(): FloatArray? {
         val encoded = prefs.getString(KEY_PROFILE, null) ?: return null
         return runCatching {
             val all = Base64.decode(encoded, Base64.NO_WRAP)
@@ -38,10 +43,10 @@ class VoiceBiometricStore(context: Context) {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, all.copyOfRange(0, 12)))
             val json = JSONObject(String(cipher.doFinal(all.copyOfRange(12, all.size)), Charsets.UTF_8))
-            val a = json.getJSONArray("vector")
-            val enrolled = FloatArray(a.length()) { a.getDouble(it).toFloat() }
-            if (candidate.size != enrolled.size) return null
-            cosine(enrolled, candidate)
+            val values = json.getJSONArray("vector")
+            require(values.length() >= 64)
+            FloatArray(values.length()) { values.getDouble(it).toFloat().also { value -> require(value.isFinite()) } }
+                .also { require(normalize(it) != null) }
         }.getOrNull()
     }
     @Synchronized fun clear() { prefs.edit().remove(KEY_PROFILE).apply() }
