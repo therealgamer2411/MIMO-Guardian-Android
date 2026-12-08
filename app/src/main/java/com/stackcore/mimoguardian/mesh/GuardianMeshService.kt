@@ -55,6 +55,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 stopFallMonitoring()
                 stopIncidentLocationTracking()
                 stopTransport()
+                runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, false).putBoolean(KEY_FALL_ENABLED, false).putInt(KEY_PEER_COUNT, 0).apply()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -104,6 +105,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             "MIMO Guardian",
             this
         )
+        runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, true).apply()
         transport.start()
 
         // Durable store-and-forward retry: disconnected or temporarily unavailable peers
@@ -112,7 +114,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         relayRetryJob = serviceScope.launch {
             while (isActive) {
                 delay(RELAY_RETRY_INTERVAL_MS)
-                if (::transport.isInitialized) transport.start()
+                if (::transport.isInitialized) {
+                    transport.start()
+                    runtimePrefs().edit().putInt(KEY_PEER_COUNT, transport.connectedPeerCount()).apply()
+                }
                 if (::router.isInitialized) {
                     router.replayPending(System.currentTimeMillis())
                 }
@@ -141,7 +146,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             onUnavailable = { updateServiceNotification("هذا الهاتف لا يوفر مستشعر تسارع مناسبًا") },
             onStatus = { status -> updateServiceNotification(status) }
         ).also { monitor ->
-            if (monitor.start()) updateServiceNotification("محرك تحليل المستشعرات يعمل محليًا")
+            if (monitor.start()) { runtimePrefs().edit().putBoolean(KEY_FALL_ENABLED, true).apply(); updateServiceNotification("محرك تحليل المستشعرات يعمل محليًا") }
             else sensorMonitor = null
         }
     }
@@ -149,6 +154,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private fun stopFallMonitoring() {
         sensorMonitor?.stop()
         sensorMonitor = null
+        runtimePrefs().edit().putBoolean(KEY_FALL_ENABLED, false).apply()
         cancelPendingFall()
     }
 
@@ -353,10 +359,12 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         serviceScope.launch {
             if (::router.isInitialized) router.replayPending(System.currentTimeMillis())
         }
+        runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, true).putInt(KEY_PEER_COUNT, if (::transport.isInitialized) transport.connectedPeerCount() else 1).apply()
         updateServiceNotification("الشبكة نشطة — تم الاتصال بهاتف قريب")
     }
 
     override fun onPeerDisconnected(endpointId: String) {
+        runtimePrefs().edit().putInt(KEY_PEER_COUNT, if (::transport.isInitialized) transport.connectedPeerCount() else 0).apply()
         updateServiceNotification("شبكة الاستغاثة تعمل — بانتظار أجهزة قريبة")
     }
 
@@ -398,6 +406,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     override fun onTransportError(message: String) {
+        runtimePrefs().edit().putInt(KEY_PEER_COUNT, 0).apply()
         updateServiceNotification(message)
     }
 
@@ -431,7 +440,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             .setOnlyAlertOnce(true)
             .build()
 
+    private fun runtimePrefs() = getSharedPreferences(RUNTIME_PREFS, MODE_PRIVATE)
+
     private fun updateServiceNotification(text: String) {
+        runtimePrefs().edit().putString(KEY_LAST_STATUS, text).apply()
         if (!::notificationManager.isInitialized) return
         notificationManager.notify(SERVICE_NOTIFICATION_ID, serviceNotification(text))
     }
@@ -473,6 +485,11 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         const val ACTION_CANCEL_FALL = "com.stackcore.mimoguardian.mesh.CANCEL_FALL"
         const val ACTION_MANUAL_SOS = "com.stackcore.mimoguardian.mesh.MANUAL_SOS"
         const val ACTION_RESOLVE_INCIDENT = "com.stackcore.mimoguardian.mesh.RESOLVE_INCIDENT"
+        const val RUNTIME_PREFS = "guardian_runtime_status"
+        const val KEY_MESH_ENABLED = "mesh_enabled"
+        const val KEY_FALL_ENABLED = "fall_enabled"
+        const val KEY_PEER_COUNT = "peer_count"
+        const val KEY_LAST_STATUS = "last_status"
         private const val SERVICE_CHANNEL = "guardian_mesh_service"
         private const val EMERGENCY_CHANNEL = "guardian_emergency_alerts"
         private const val SERVICE_NOTIFICATION_ID = 4101
