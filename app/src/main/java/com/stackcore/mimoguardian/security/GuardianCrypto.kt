@@ -77,7 +77,7 @@ class GuardianCrypto(
 
         val rsa = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
         rsa.init(Cipher.ENCRYPT_MODE, recipientKey, OAEPParameterSpec(
-            "SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT
+            "SHA-256", "MGF1", MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT
         ))
         val wrappedKey = rsa.doFinal(contentKeyBytes)
         contentKeyBytes.fill(0)
@@ -130,7 +130,7 @@ class GuardianCrypto(
             encryptionAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
         ).setKeySize(2048)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_OAEP)
-            .setDigests(KeyProperties.DIGEST_SHA256)
+            .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA1)
             .setUserAuthenticationRequired(false)
             .build())
         return generator.generateKeyPair()
