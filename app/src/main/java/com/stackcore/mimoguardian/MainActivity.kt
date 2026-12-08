@@ -79,6 +79,7 @@ private fun GuardianApplicationUi() {
     var pendingVoiceAction by remember { mutableStateOf(GuardianMeshService.ACTION_ENROLL_VOICE) }
     var activeTab by remember { mutableIntStateOf(0) }
     var recentHistory by remember { mutableStateOf<List<EmergencyEntity>>(emptyList()) }
+    var hasActiveLocalIncident by remember { mutableStateOf(false) }
     val profileStore = remember { GuardianProfileStore(context) }
     var profileName by remember { mutableStateOf(profileStore.read().displayName) }
     var profileEmail by remember { mutableStateOf(profileStore.read().email) }
@@ -123,8 +124,10 @@ private fun GuardianApplicationUi() {
 
     LaunchedEffect(Unit) {
         val repository = (context.applicationContext as GuardianApplication).emergencyRepository
+        val localOriginId = com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator(com.stackcore.mimoguardian.security.GuardianCrypto()).localOriginId()
         while (true) {
             recentHistory = runCatching { repository.recentHistory(30) }.getOrDefault(recentHistory)
+            hasActiveLocalIncident = runCatching { repository.activeForOrigin(localOriginId, System.currentTimeMillis()).any { it.status.name == "ACTIVE" } }.getOrDefault(hasActiveLocalIncident)
             bluetoothEnabled = adapterEnabled()
             val runtime = context.getSharedPreferences(GuardianMeshService.RUNTIME_PREFS, android.content.Context.MODE_PRIVATE)
             relayEnabled = runtime.getBoolean(GuardianMeshService.KEY_MESH_ENABLED, false)
@@ -149,10 +152,10 @@ private fun GuardianApplicationUi() {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("تساعد هذه البيانات في تعريف بلاغك عند إرساله عبر الاتصال السحابي.", color = Muted, fontSize = 12.sp)
                     OutlinedTextField(profileName, { profileName = it }, label = { Text("الاسم الكامل") }, singleLine = true, shape = RoundedCornerShape(14.dp))
-                    OutlinedTextField(profileEmail, { profileEmail = it }, label = { Text("البريد الإلكتروني") }, singleLine = true, shape = RoundedCornerShape(14.dp))
+                    OutlinedTextField(profileEmail, { profileEmail = it }, label = { Text("البريد الإلكتروني") }, singleLine = true, shape = RoundedCornerShape(14.dp), isError = profileEmail.isNotBlank() && !android.util.Patterns.EMAIL_ADDRESS.matcher(profileEmail.trim()).matches(), supportingText = { if (profileEmail.isNotBlank() && !android.util.Patterns.EMAIL_ADDRESS.matcher(profileEmail.trim()).matches()) Text("أدخل بريدًا إلكترونيًا صحيحًا") })
                 }
             },
-            confirmButton = { Button(onClick = { profileStore.save(profileName.trim(), profileEmail.trim()); showProfile = false }) { Text("حفظ البيانات") } },
+            confirmButton = { Button(onClick = { profileStore.save(profileName.trim(), profileEmail.trim()); showProfile = false }, enabled = profileName.isNotBlank() && android.util.Patterns.EMAIL_ADDRESS.matcher(profileEmail.trim()).matches()) { Text("حفظ البيانات") } },
             dismissButton = { TextButton(onClick = { showProfile = false }) { Text("إلغاء") } }
         )
     }
@@ -227,6 +230,11 @@ private fun GuardianApplicationUi() {
                                     }
                                     Text(serviceStatus, color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
                                     Text("الأجهزة القريبة: $connectedPeerCount", color = Blue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            if (hasActiveLocalIncident) {
+                                FeatureCard("بلاغ طوارئ نشط", "يوجد بلاغ صادر من هذا الهاتف ما زال نشطًا. أنهِ البلاغ بعد التأكد من انتهاء حالة الطوارئ.", "إنهاء الاستغاثة", true) {
+                                    ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_RESOLVE_INCIDENT))
                                 }
                             }
                             SectionHeading("مزايا الحماية", "كل مسار يعمل بصورة مستقلة")
@@ -482,7 +490,7 @@ private fun EmergencyHistoryList(items: List<EmergencyEntity>) {
                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(kindLabel, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        StatusPill(if (isActive) "نشط" else item.status, isActive)
+                        StatusPill(if (isActive) "نشط" else when (item.status) { "RESOLVED" -> "تم الحل"; "CANCELLED" -> "أُلغي"; "EXPIRED" -> "انتهت الصلاحية"; else -> item.status }, isActive)
                     }
                     Text(formatter.format(Date(item.createdAtEpochMs)), color = Muted, fontSize = 10.sp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
