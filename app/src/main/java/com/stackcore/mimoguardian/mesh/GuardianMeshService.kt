@@ -48,6 +48,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private val incidentPublicationLock = Any()
     private var incidentPublicationInProgress = false
     private var voiceEngine: VoiceDistressEngine? = null
+    private var voiceSetupJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -250,33 +251,60 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         }
         startRelay()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startForeground(SERVICE_NOTIFICATION_ID, serviceNotification("تهيئة المراقبة الصوتية المحلية"),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            startForeground(
+                SERVICE_NOTIFICATION_ID,
+                serviceNotification(if (enroll) "تجهيز تسجيل بصمة الصوت" else "تهيئة المراقبة الصوتية المحلية"),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
         }
+
+        // Cancel any previous model download/initialization before replacing the engine.
+        voiceSetupJob?.cancel()
         voiceEngine?.stop()
-        voiceEngine = VoiceDistressEngine(applicationContext,
+        runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, false).apply()
+
+        val engine = VoiceDistressEngine(
+            applicationContext,
             onStatus = { updateServiceNotification(it) },
             onEnrolled = {
-                runtimePrefs().edit().putBoolean(KEY_VOICE_ENROLLED, true).putBoolean(KEY_VOICE_ENABLED, false).apply()
-                updateServiceNotification("اكتمل تسجيل بصمة صوت صاحب الحساب وتخزينها مشفرة على الهاتف. شغّل المراقبة عند الاستعداد.")
+                runtimePrefs().edit()
+                    .putBoolean(KEY_VOICE_ENROLLED, true)
+                    .putBoolean(KEY_VOICE_ENABLED, false)
+                    .apply()
+                updateServiceNotification("اكتمل تسجيل بصمة صوت صاحب الحساب وحُفظت مشفرة على الهاتف. يمكنك الآن تشغيل المراقبة.")
             },
             onOwnerDistress = { phrase, score ->
                 updateServiceNotification("تم التحقق من بصمة صاحب الحساب وعبارة الاستغاثة — جارٍ إنشاء البلاغ")
                 publishVoiceDistress(phrase, score)
-            })
-        serviceScope.launch {
+            }
+        )
+        voiceEngine = engine
+        updateServiceNotification(if (enroll) "تحميل نماذج الصوت ثم بدء التسجيل — قد يستغرق الإعداد الأول وقتًا" else "تحميل نماذج الصوت ثم بدء المراقبة المحلية")
+
+        voiceSetupJob = serviceScope.launch {
             try {
-                val models = VoiceModelInstaller(applicationContext).ensureInstalled { updateServiceNotification(it) }
-                voiceEngine?.start(models.speechModelPath, models.speakerModelPath, enroll)
-                runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, !enroll).apply()
+                val models = VoiceModelInstaller(applicationContext).ensureInstalled { progress ->
+                    updateServiceNotification(progress)
+                }
+                if (!isActive || voiceEngine !== engine) return@launch
+                engine.start(models.speechModelPath, models.speakerModelPath, enroll)
+                if (!enroll) runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, true).apply()
             } catch (error: Exception) {
-                runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, false).apply()
-                updateServiceNotification("تعذر تجهيز الصوت المحلي: ${error.message ?: "خطأ غير معروف"}")
+                if (voiceEngine === engine) {
+                    engine.stop()
+                    voiceEngine = null
+                    runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, false).apply()
+                    updateServiceNotification(
+                        "تعذر تشغيل الصوت: ${error.localizedMessage ?: error.javaClass.simpleName}. تحقق من مساحة التخزين والإنترنت وإذن الميكروفون ثم أعد المحاولة."
+                    )
+                }
             }
         }
     }
 
     private fun stopVoicePipeline() {
+        voiceSetupJob?.cancel()
+        voiceSetupJob = null
         voiceEngine?.stop()
         voiceEngine = null
         runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, false).apply()
