@@ -228,6 +228,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     /** Create the location source before SOS publication so its fresh cached fix can
      * be included in the very first signed emergency snapshot. */
     private fun prepareInitialLocation(): LocationFix? {
+        promoteToLocationForeground()
         val tracker = locationTracker ?: createLocationTracker().also { locationTracker = it }
         return tracker.bestEffortLastKnownFix()
     }
