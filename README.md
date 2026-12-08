@@ -1,42 +1,57 @@
 # MIMO Guardian — Android
 
-**Android-native emergency awareness and offline relay application**  
-Stack Core Systems / Media First
+**نظام وطني مساعد للاستغاثة والإنذار المبكر والتمرير المحلي متعدد القفزات**  
+Stack Core Systems — Media First
 
-This repository is the independent Kotlin implementation. The original hackathon repository is separate and remains untouched.
+هذا المستودع هو تنفيذ Android مستقل بلغة Kotlin. مستودع مشروع المسابقة الأصلي منفصل ولم يتم تعديله.
 
-## Current implementation
+## ما تم تنفيذه في فرع التطوير
 
-- Kotlin + Jetpack Compose Android app shell.
-- Room database for durable emergency inbox and relay queue.
-- Versioned incident packets with stable SOS identity, expiry, revisioned status and timestamped location sequence.
-- Deterministic merge rules: stale locations and stale status revisions cannot overwrite newer state.
-- Android Keystore EC signing identity and RSA-OAEP / AES-256-GCM recipient-encryption primitives.
-- Origin-signed emergency envelope with key fingerprint binding and mutable bounded hop count.
-- Google Nearby Connections peer discovery and byte transport, using the offline-capable P2P Cluster strategy.
-- Application-level multi-hop store-and-forward router with deduplication, expiry, hop budget and replay of persisted outgoing frames.
-- User-started connected-device foreground service; relay continues without asking each receiving phone owner to accept or press a button.
-- Informational Arabic emergency notification when a new incident is received.
+- تطبيق Android أصلي بواجهة Jetpack Compose.
+- قاعدة بيانات Room لحفظ البلاغات وحالة التمرير محليًا.
+- حزم استغاثة ذات معرّف ثابت، ووقت انتهاء، وإصدارات للحالة والموقع.
+- دمج يمنع استبدال بيانات أحدث بموقع أو حالة أقدم.
+- توقيع رقمي لهوية الجهاز ومغلف استغاثة موثق.
+- سجل لمسارات الترحيل وتحقق من سلامة الرسالة قبل تمريرها.
+- اكتشاف أجهزة قريبة ونقل البيانات عبر Google Nearby Connections باستخدام P2P Cluster.
+- موجه Mesh على مستوى التطبيق يدعم التمرير متعدد القفزات، والتخزين وإعادة الإرسال عند عودة الاتصال.
+- خدمة أمامية Foreground Service لتشغيل الشبكة والتمرير التلقائي أثناء تشغيل الخدمة.
+- إشعار عند استقبال استغاثة جديدة، دون طلب موافقة يدوية من كل جهاز وسيط.
+- جهات اتصال موثوقة عبر QR، مع مقارنة مستقلة لبصمة المفتاح قبل اعتماد الثقة، وإمكانية إلغاء الثقة.
+- محرك تجريبي لاكتشاف السقوط يدمج التسارع والجيروسكوب وتسلسل السقوط الحر ثم الاصطدام ثم السكون.
+- نافذة إلغاء قبل إنشاء استغاثة السقوط.
+- التقاط موقع حديث مخزن مؤقتًا عند إنشاء البلاغ، ثم محاولة تحديث الموقع أثناء استمرار الحادث.
+- إعداد ملف المستخدم وإرسال تقرير سحابي عبر واجهة وسيطة مستقلة على Vercel.
 
-## Run
+## البناء والاختبارات
 
-Open the repository in Android Studio or run the GitHub Actions workflow:
+يُبنى التطبيق عبر GitHub Actions باستخدام JDK 17 وGradle.  
+بعد نجاح البناء والاختبارات، يُرفع ملف APK باسم `mimo-guardian-debug-apk` كأثر تنزيل من تشغيل GitHub Actions.
 
-- Workflow: [Android build](.github/workflows/android-build.yml)
-- The workflow is configured to build a debug APK and run JVM unit tests.
-- After a successful run, the APK is uploaded as the `mimo-guardian-debug-apk` workflow artifact.
+فرع العمل الحالي: `android/development`.
 
-## Current limitations — important
+## ما يجب فهمه قبل أي تجربة
 
-This is an active development build, not a validated rescue or medical device.
+هذا إصدار تطوير هندسي، وليس جهازًا طبيًا أو خدمة إنقاذ معتمدة. لا يجوز الاعتماد عليه وحده في حالات الطوارئ الفعلية قبل اجتياز التحقق الميداني واعتماد الجهات المختصة.
 
-- Nearby Connections requires Google Play services, Bluetooth/Wi-Fi radios, and runtime permissions. It can provide nearby peer-to-peer communication without mobile internet, but does not guarantee a link or delivery.
-- Android's radio management behavior is changing; the app checks that Bluetooth and Wi-Fi are enabled and does not turn them on automatically.
-- The current signature verifies packet integrity and binds the origin ID to a public-key fingerprint. It does **not** prove the key belongs to a real person; verified contact/key enrollment and revocation are still required.
-- Recipient encryption primitives are implemented, but recipient-key exchange and contact trust management are not yet integrated into the app flow.
-- Sensor-based fall detection, live GPS updates, emergency creation UI, and full battery/background field validation remain unfinished.
-- Multi-hop forwarding is implemented at the application layer, but real multi-device tests are still required. A relay can be interrupted by Android force-stop, power loss, radio state, battery restrictions or device shutdown.
+- Mesh يعمل عبر اتصال قريب بين الأجهزة، ولا يضمن وجود مسار أو وصول الرسالة. يتطلب أجهزة متوافقة وخدمات Google Play وصلاحيات واتصالات لاسلكية مفعلة.
+- استمرار الخدمة في الخلفية يتأثر بإصدار Android وإعدادات البطارية وإيقاف التطبيق قسريًا وحالة الجهاز والراديو.
+- التوقيع يثبت سلامة الرسالة وربطها بمفتاح عام، ولا يثبت الهوية المدنية لصاحب الهاتف.
+- جهات الاتصال الموثوقة وتثبيت مفاتيحها مدمجان؛ أما تشفير التفاصيل الحساسة للمستلم فهو متاح كطبقة تشفير، لكن تدفق اختيار مفاتيح المستلمين وإرفاق التفاصيل المشفرة يحتاج استكمالًا قبل وصف كل بيانات البلاغ بأنها مشفرة طرفيًا.
+- اكتشاف السقوط خوارزمية استدلالية تجريبية وليست احتمالًا طبيًا معايرًا، ويحتاج جمع بيانات واختبارات على أنواع هواتف وحركات وأوضاع استخدام متعددة.
+- خدمة الإرسال السحابي منشورة، لكن يلزم اختبار تكاملي آمن باستخدام وجهة اختبار، كما يلزم تعزيز تحديد المعدل ومنع التكرار بتخزين دائم والتحقق من توقيع الطلب قبل تشغيل إنتاجي واسع.
+- لا تُعد استجابة HTTP أو إقرار الاستلام المحلي دليلًا على أن جهة إنقاذ استلمت البلاغ أو تحركت.
 
-## Ownership
+## خطة التحقق قبل الإطلاق
+
+1. اجتياز جميع اختبارات الوحدة والبناء الآلي.
+2. اختبار التطبيق على هاتف فعلي: الصلاحيات، الإشعارات، الموقع، الخدمة الأمامية، وإعادة التشغيل.
+3. محاكاة ثلاث عقد على الأقل A → B → C، ثم اختبار ثلاث هواتف فعلية.
+4. اختبار الانقطاع والعودة، التكرار، الرسائل القديمة، الإلغاء، انتهاء الصلاحية وإعادة تشغيل الأجهزة.
+5. اختبار آمن لخدمة الإبلاغ السحابي دون إرسال بلاغ طوارئ حقيقي.
+6. تجربة سقوط مضبوطة على بيانات مسجلة، ثم دراسة تحقق ميداني بإشراف مختصين.
+7. تنفيذ تجربة تشغيل محدودة مع جهة حكومية/إسعافية شريكة وبروتوكول واضح للمسؤولية والتصعيد.
+
+## الملكية
 
 Copyright © Mohamed Abdallah and Stack Core Systems / Media First.
