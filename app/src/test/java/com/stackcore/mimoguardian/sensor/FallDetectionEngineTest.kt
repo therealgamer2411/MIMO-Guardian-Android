@@ -1,0 +1,42 @@
+package com.stackcore.mimoguardian.sensor
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class FallDetectionEngineTest {
+    private fun sample(engine: FallDetectionEngine, g: Float, at: Long) =
+        engine.onAcceleration(0f, 0f, g * 9.80665f, at)
+
+    @Test fun requiresFreeFallImpactAndSustainedStillness() {
+        val engine = FallDetectionEngine(requiredStillnessMs = 1_000)
+        assertNull(sample(engine, 0.2f, 0))
+        assertNull(sample(engine, 0.2f, 120))
+        assertNull(sample(engine, 3.2f, 240))
+        assertNull(sample(engine, 1.0f, 300))
+        val candidate = sample(engine, 1.0f, 1_300)
+        assertNotNull(candidate)
+        assertEquals(240L, candidate?.impactAtElapsedMs)
+        assertEquals(1_300L, candidate?.detectedAtElapsedMs)
+    }
+
+    @Test fun rejectsImpactWithoutFreeFall() {
+        val engine = FallDetectionEngine(requiredStillnessMs = 1_000)
+        assertNull(sample(engine, 3.5f, 100))
+        assertNull(sample(engine, 1.0f, 200))
+        assertNull(sample(engine, 1.0f, 2_000))
+    }
+
+    @Test fun movementAfterImpactResetsStillnessWindow() {
+        val engine = FallDetectionEngine(requiredStillnessMs = 1_000)
+        sample(engine, 0.2f, 0)
+        sample(engine, 0.2f, 120)
+        sample(engine, 3.2f, 240)
+        sample(engine, 1.0f, 300)
+        sample(engine, 1.0f, 800)
+        sample(engine, 2.0f, 900)
+        sample(engine, 1.0f, 1_000)
+        assertNull(sample(engine, 1.0f, 1_900))
+    }
+}
