@@ -1,6 +1,9 @@
 package com.stackcore.mimoguardian.mesh
 
 import com.stackcore.mimoguardian.data.EmergencyRepository
+import com.stackcore.mimoguardian.data.ContactTrustState
+import com.stackcore.mimoguardian.data.TrustedContactRepository
+import com.stackcore.mimoguardian.security.AuthenticatedEmergencyEnvelope
 import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
 import kotlinx.coroutines.CancellationException
 
@@ -8,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 class EmergencyMeshRouter(
     private val repository: EmergencyRepository,
     private val authenticator: EmergencyEnvelopeAuthenticator,
+    private val trustedContacts: TrustedContactRepository? = null,
     private val broadcast: (ByteArray) -> Unit,
     private val onFirstAlert: (EmergencyPacket) -> Unit = {},
     private val onRejected: (String) -> Unit = {}
@@ -30,7 +34,7 @@ class EmergencyMeshRouter(
     suspend fun receive(encodedEnvelope: ByteArray, nowEpochMs: Long): Boolean {
         return try {
             val incomingEnvelope = authenticator.decode(encodedEnvelope)
-            val incomingPacket = authenticator.open(incomingEnvelope)
+            val incomingPacket = openWithContactTrust(incomingEnvelope)
             val result = repository.accept(incomingPacket, nowEpochMs, encodedEnvelope)
             if (result.rejectedReason != null) {
                 onRejected(result.rejectedReason)
@@ -47,8 +51,8 @@ class EmergencyMeshRouter(
             } catch (relayError: Exception) {
                 onRejected(relayError.message ?: "Relay route validation failed")
                 null
-            } ?: return true // Stored and authenticated; ACK this peer even if no further relay is possible.
-            val forwardedPacket = authenticator.open(forwarded)
+            } ?: return true
+            val forwardedPacket = openWithContactTrust(forwarded)
             val forwardedBytes = authenticator.encode(forwarded)
             repository.updateRelayEnvelope(forwardedPacket, forwardedBytes)
             broadcast(forwardedBytes)
@@ -67,7 +71,7 @@ class EmergencyMeshRouter(
             val bytes = stored.signedEnvelopeBytes ?: return@forEach
             try {
                 val decoded = authenticator.decode(bytes)
-                val signedPacket = authenticator.open(decoded)
+                val signedPacket = openWithContactTrust(decoded)
                 require(signedPacket.hopCount == stored.packet.hopCount) {
                     "Stored packet and authenticated route hop count disagree"
                 }
@@ -78,5 +82,21 @@ class EmergencyMeshRouter(
                 onRejected(error.message ?: "Stored relay frame failed validation")
             }
         }
+    }
+
+    /**
+     * A previously paired origin must keep using the exact pinned public key.
+     * Unknown/revoked origins remain eligible for privacy-minimal emergency
+     * forwarding, but are not treated as trusted identities by this check.
+     */
+    private suspend fun openWithContactTrust(
+        envelope: AuthenticatedEmergencyEnvelope
+    ): EmergencyPacket {
+        val packet = authenticator.open(envelope)
+        val contact = trustedContacts?.find(packet.originId)
+        val pinnedKey = contact
+            ?.takeIf { it.state == ContactTrustState.TRUSTED }
+            ?.publicKeyX509
+        return authenticator.open(envelope, pinnedKey)
     }
 }
