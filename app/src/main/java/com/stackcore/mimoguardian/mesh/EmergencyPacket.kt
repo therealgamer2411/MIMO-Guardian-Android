@@ -61,7 +61,7 @@ data class EmergencyPacket(
     }
 }
 
-/** Merge whole origin snapshots by revision; routing hops are monotonic and independent. */
+/** Merge whole origin snapshots by revision; routing hops are authenticated by a per-hop hash chain. */
 object EmergencyPacketMerger {
     data class Result(
         val packet: EmergencyPacket?,
@@ -82,25 +82,13 @@ object EmergencyPacketMerger {
             current.maxHops != incoming.maxHops
         ) return Result(current, false, false, "incident identity mismatch")
 
-        val nextHopCount = minOf(current.hopCount, incoming.hopCount)
-        val incomingIsNewer = incoming.revision > current.revision
-
-        if (incomingIsNewer) {
-            val currentLocationSequence = current.location?.sequence ?: -1L
-            val incomingLocationSequence = incoming.location?.sequence ?: -1L
-            if (incoming.updatedAtEpochMs < current.updatedAtEpochMs ||
-                incomingLocationSequence < currentLocationSequence
-            ) {
-                return Result(current, false, false, "signed snapshot regresses timestamp or location sequence")
-            }
+        // A route proof belongs to one exact signed revision; never mix route metadata across revisions.
+        val next = when {
+            incoming.revision > current.revision -> incoming
+            incoming.revision < current.revision -> current
+            incoming.hopCount < current.hopCount -> incoming
+            else -> current
         }
-
-        val next = if (incomingIsNewer) {
-            incoming.copy(hopCount = nextHopCount)
-        } else {
-            current.copy(hopCount = nextHopCount)
-        }
-
         val changed = !sameSnapshotAndRoute(next, current)
         return Result(next, false, changed)
     }
