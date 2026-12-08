@@ -43,6 +43,9 @@ private fun GuardianHome() {
     var relayEnabled by remember { mutableStateOf(false) }
     var fallEnabled by remember { mutableStateOf(false) }
     var enableFallAfterPermission by remember { mutableStateOf(false) }
+    val manualSosLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
+    }
 
     fun startRelay() {
         val intent = Intent(context, GuardianMeshService::class.java)
@@ -89,6 +92,23 @@ private fun GuardianHome() {
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = {
+                        val locationPermissions = GuardianPermissionPolicy.locationPermissions()
+                        val missingLocation = GuardianPermissionPolicy.missing(context, locationPermissions)
+                        if (missingLocation.isEmpty()) {
+                            ContextCompat.startForegroundService(
+                                context,
+                                Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS)
+                            )
+                        } else {
+                            manualSosLauncher.launch(missingLocation.toTypedArray())
+                        }
+                    }) {
+                        Text("إرسال استغاثة تجريبية")
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = {
                         val required = GuardianPermissionPolicy.relayPermissions()
                         val missing = GuardianPermissionPolicy.missing(context, required)
                         if (missing.isEmpty()) startRelay()
@@ -112,8 +132,8 @@ private fun GuardianHome() {
                     Button(
                         enabled = !fallEnabled,
                         onClick = {
-                            val required = GuardianPermissionPolicy.relayPermissions()
-                            val missing = GuardianPermissionPolicy.missing(context, required)
+                            val required = (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct()
+                            val missing = GuardianPermissionPolicy.missing(context, required.toTypedArray())
                             if (missing.isEmpty()) {
                                 ContextCompat.startForegroundService(
                                     context,
