@@ -25,14 +25,15 @@ class EmergencyPacketMergerTest {
         location = location
     )
 
-    @Test fun shortestKnownRouteWinsAndLongerDuplicateIsIgnored() {
+    @Test fun firstAuthenticatedRouteIsStableAndHopRollbackIsIgnored() {
         val current = packet(hopCount = 2)
         val longer = EmergencyPacketMerger.merge(current, packet(hopCount = 5), 200)
         assertFalse(longer.changed)
         assertEquals(2, longer.packet?.hopCount)
         val shorter = EmergencyPacketMerger.merge(current, packet(hopCount = 1), 200)
-        assertTrue(shorter.changed)
-        assertEquals(1, shorter.packet?.hopCount)
+        assertFalse(shorter.changed)
+        assertEquals("duplicate route with different hop count ignored", shorter.rejectedReason)
+        assertEquals(2, shorter.packet?.hopCount)
     }
 
     @Test fun newerRevisionReplacesSnapshotWithItsOwnAuthenticatedRoute() {
