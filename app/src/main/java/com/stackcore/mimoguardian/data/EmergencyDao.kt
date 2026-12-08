@@ -5,6 +5,7 @@ import androidx.room.*
  @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun put(entity:EmergencyEntity)
  @Query("SELECT * FROM emergencies WHERE status='ACTIVE' AND expiresAtEpochMs>:now ORDER BY updatedAtEpochMs DESC") suspend fun active(now:Long):List<EmergencyEntity>
  @Query("SELECT * FROM emergencies WHERE expiresAtEpochMs>:now AND hopCount<maxHops ORDER BY updatedAtEpochMs DESC") suspend fun pendingRelay(now:Long):List<EmergencyEntity>
+ @Query("UPDATE emergencies SET hopCount=:hopCount, signedEnvelopeBytes=:bytes WHERE sosId=:id") suspend fun updateRelayEnvelope(id:String,hopCount:Int,bytes:ByteArray)
  @Query("DELETE FROM emergencies WHERE expiresAtEpochMs<=:now") suspend fun deleteExpired(now:Long):Int
  @Query("SELECT COUNT(*) FROM emergencies WHERE status='ACTIVE' AND expiresAtEpochMs>:now") suspend fun activeCount(now:Long):Int
 }
