@@ -29,11 +29,11 @@ class ContactPairingQrCodecTest {
         val key = ByteArray(64) { it.toByte() }
         val qr = ContactPairingQrCodec.create("Test", key)
         val encoded = qr.removePrefix("MIMO-GUARDIAN-CONTACT:")
-        val jsonBytes = Base64.getUrlDecoder().decode(encoded)
-        val json = org.json.JSONObject(jsonBytes.toString(Charsets.UTF_8))
-        json.put("fingerprint", "0".repeat(64))
+        val payload = Base64.getUrlDecoder().decode(encoded).toString(Charsets.UTF_8)
+        val fields = payload.split("\n", limit = 4).toMutableList()
+        fields[2] = "0".repeat(64)
         val tampered = "MIMO-GUARDIAN-CONTACT:" + Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(json.toString().toByteArray(Charsets.UTF_8))
+            .encodeToString(fields.joinToString("\n").toByteArray(Charsets.UTF_8))
 
         assertThrows(IllegalArgumentException::class.java) {
             ContactPairingQrCodec.parse(tampered)
