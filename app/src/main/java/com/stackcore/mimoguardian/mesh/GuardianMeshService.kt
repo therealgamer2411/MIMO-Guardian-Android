@@ -1,6 +1,10 @@
 package com.stackcore.mimoguardian.mesh
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -50,10 +54,21 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private var voiceEngine: VoiceDistressEngine? = null
     private var voiceSetupJob: Job? = null
 
+    private val bluetoothStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+            if (!::transport.isInitialized) return
+            // Re-evaluate the radio immediately instead of waiting for the periodic retry.
+            transport.start()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         notificationManager = getSystemService(NotificationManager::class.java)
         createNotificationChannels()
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        ContextCompat.registerReceiver(this, bluetoothStateReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -644,6 +659,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(bluetoothStateReceiver) }
         stopFallMonitoring()
         stopVoicePipeline()
         stopIncidentLocationTracking()
