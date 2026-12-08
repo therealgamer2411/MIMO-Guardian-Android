@@ -87,6 +87,7 @@ private fun GuardianApplicationUi() {
     var profileEmail by remember { mutableStateOf(profileStore.read().email) }
     val onboardingPrefs = remember { context.getSharedPreferences("mimo_first_run", android.content.Context.MODE_PRIVATE) }
     var onboardingComplete by remember { mutableStateOf(onboardingPrefs.getBoolean("complete_v1", false)) }
+    var voiceSkippedThisSession by remember { mutableStateOf(false) }
     var locationEnabled by remember { mutableStateOf(false) }
     var setupPermissionsGranted by remember { mutableStateOf(false) }
 
@@ -202,7 +203,7 @@ private fun GuardianApplicationUi() {
     )
     MaterialTheme(colorScheme = scheme) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            if (!onboardingComplete) {
+            if (!onboardingComplete || (!voiceEnrolled && !voiceSkippedThisSession)) {
                 MimoOnboardingScreen(
                     initialStage = setupInitialStage,
                     savedName = profileName,
@@ -232,7 +233,7 @@ private fun GuardianApplicationUi() {
                         else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
                     },
                     onSkipVoice = {
-                        onboardingPrefs.edit().putBoolean("voice_skipped_v1", true).apply()
+                        voiceSkippedThisSession = true
                         context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_VOICE))
                     },
                     onFinish = {
