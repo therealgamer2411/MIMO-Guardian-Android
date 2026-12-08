@@ -151,6 +151,12 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 activeIncident = restored
                 startIncidentLocationTracking()
                 updateServiceNotification("تم استعادة استغاثة نشطة — جارٍ استمرار التحديث والتمرير")
+                // The local Room record survives process death. Resume cloud dispatch
+                // for this incident after the service has been recreated.
+                dispatchCloudReport(
+                    restored,
+                    "Recovered active ${restored.kind.name.lowercase()} incident after service restart. SOS ID: ${restored.sosId}. Mesh relay remains enabled."
+                )
             }
         }
     }
@@ -334,17 +340,26 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             }
             val language = resources.configuration.locales[0]?.language ?: "ar"
             val client = EmergencyDispatchClient()
-            val retryDelays = listOf(0L, 15_000L, 45_000L)
             var lastFailure = "تعذر الاتصال بالخادم"
-            for ((index, waitMs) in retryDelays.withIndex()) {
-                if (waitMs > 0) delay(waitMs)
+            var retryDelayMs = 15_000L
+            var attempt = 0
+            while (isActive) {
                 val result = client.send(packet, profile, language, summary)
+                attempt += 1
                 if (result.accepted) {
                     updateServiceNotification("استلم خادم الإبلاغ الطلب للإرسال الآلي — رقم البلاغ ${packet.sosId.take(8)}")
                     return@launch
                 }
                 lastFailure = result.message
-                if (result.httpCode?.let { it in 400..499 && it != 429 } == true) break
+                val status = result.httpCode
+                // Retry transient/network failures and throttling. Invalid client
+                // payloads/auth/configuration errors need user or server correction.
+                if (status != null && status in 400..499 && status != 408 && status != 429) break
+                updateServiceNotification(
+                    "تعذر الإبلاغ السحابي مؤقتًا (المحاولة $attempt): ${lastFailure.take(70)}. ستتم إعادة المحاولة تلقائيًا؛ Mesh مستمر."
+                )
+                delay(retryDelayMs)
+                retryDelayMs = (retryDelayMs * 2).coerceAtMost(5 * 60_000L)
             }
             updateServiceNotification("تعذر الإبلاغ السحابي: ${lastFailure.take(90)}. الاستغاثة محفوظة ومستمرة عبر Mesh")
         }
