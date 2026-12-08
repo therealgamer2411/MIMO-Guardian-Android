@@ -22,7 +22,7 @@ class EmergencyMeshRouter(
             onRejected(result.rejectedReason)
             return false
         }
-        if (!result.changed) return false
+        if (!result.changed) return true
         broadcast(bytes)
         return true
     }
