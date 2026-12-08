@@ -41,6 +41,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private var sensorMonitor: GuardianSensorMonitor? = null
     private var pendingFallJob: Job? = null
     private var relayRetryJob: Job? = null
+    private var incidentRestoreJob: Job? = null
     private var locationTracker: GuardianLocationTracker? = null
     private var locationTrackingStarted = false
     @Volatile private var activeIncident: EmergencyPacket? = null
@@ -142,7 +143,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         }
 
         // Restore an unexpired incident created by this phone after process recreation.
-        serviceScope.launch {
+        incidentRestoreJob?.cancel()
+        incidentRestoreJob = serviceScope.launch {
             val restored = repository.activeForOrigin(
                 authenticator.localOriginId(),
                 System.currentTimeMillis()
@@ -204,6 +206,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         pendingFallJob = serviceScope.launch {
             delay(FALL_CONFIRMATION_WINDOW_MS)
             if (!isActive || !::router.isInitialized) return@launch
+            incidentRestoreJob?.join()
             // Another SOS source may have fired during the fall countdown. Never create
             // a second incident for the same emergency window.
             if (!reserveIncidentPublication()) {
@@ -282,13 +285,14 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
 
     private fun publishVoiceDistress(phrase: String, score: Float) {
         cancelPendingFallForAnotherSos()
-        if (!reserveIncidentPublication()) {
-            updateServiceNotification("توجد استغاثة نشطة أو قيد الإنشاء؛ تم منع تكرار البلاغ")
-            return
-        }
         serviceScope.launch {
-            try {
             if (!::router.isInitialized) startRelay()
+            incidentRestoreJob?.join()
+            if (!reserveIncidentPublication()) {
+                updateServiceNotification("توجد استغاثة نشطة أو قيد الإنشاء؛ تم منع تكرار البلاغ")
+                return@launch
+            }
+            try {
             if (!::router.isInitialized) return@launch
             val now = System.currentTimeMillis()
             val initialLocation = prepareInitialLocation()
@@ -307,13 +311,14 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
 
     private fun publishManualSos() {
         cancelPendingFallForAnotherSos()
-        if (!reserveIncidentPublication()) {
-            updateServiceNotification("توجد استغاثة نشطة أو قيد الإنشاء؛ تم منع تكرار البلاغ")
-            return
-        }
         serviceScope.launch {
-            try {
             if (!::router.isInitialized) startRelay()
+            incidentRestoreJob?.join()
+            if (!reserveIncidentPublication()) {
+                updateServiceNotification("توجد استغاثة نشطة أو قيد الإنشاء؛ تم منع تكرار البلاغ")
+                return@launch
+            }
+            try {
             if (!::router.isInitialized) return@launch
             val now = System.currentTimeMillis()
             val initialLocation = prepareInitialLocation()
