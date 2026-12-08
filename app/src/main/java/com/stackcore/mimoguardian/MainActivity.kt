@@ -88,6 +88,7 @@ private fun GuardianApplicationUi() {
     val onboardingPrefs = remember { context.getSharedPreferences("mimo_first_run", android.content.Context.MODE_PRIVATE) }
     var onboardingComplete by remember { mutableStateOf(onboardingPrefs.getBoolean("complete_v1", false)) }
     var locationEnabled by remember { mutableStateOf(false) }
+    var setupPermissionsGranted by remember { mutableStateOf(false) }
 
     fun adapterEnabled(): Boolean = runCatching {
         context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
@@ -137,6 +138,10 @@ private fun GuardianApplicationUi() {
             recentHistory = runCatching { repository.recentHistory(30) }.getOrDefault(recentHistory)
             hasActiveLocalIncident = runCatching { repository.activeForOrigin(localOriginId, System.currentTimeMillis()).any { it.status.name == "ACTIVE" } }.getOrDefault(hasActiveLocalIncident)
             bluetoothEnabled = adapterEnabled()
+            setupPermissionsGranted = GuardianPermissionPolicy.missing(
+                context,
+                (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct().toTypedArray()
+            ).isEmpty()
             locationEnabled = runCatching {
                 val manager = context.getSystemService(LocationManager::class.java)
                 manager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true || manager?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
@@ -153,7 +158,7 @@ private fun GuardianApplicationUi() {
     }
 
     val setupPermissions = remember { (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct().toTypedArray() }
-    val setupPermissionsReady = GuardianPermissionPolicy.missing(context, setupPermissions).isEmpty()
+    val setupPermissionsReady = setupPermissionsGranted
     val setupInitialStage = when {
         profileName.isBlank() || profileEmail.isBlank() -> 0
         !setupPermissionsReady || !bluetoothEnabled || !locationEnabled -> 1
