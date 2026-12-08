@@ -63,7 +63,7 @@ class GuardianCrypto(
         return verifier.verify(signatureBytes)
     }
 
-    fun encryptForRecipient(plainText: ByteArray, recipientRsaPublicKeyX509: ByteArray): EncryptedPayload {
+    fun encryptForRecipient(plainText: ByteArray, recipientRsaPublicKeyX509: ByteArray, associatedData: ByteArray = byteArrayOf()): EncryptedPayload {
         require(plainText.size <= 48 * 1024) { "Sensitive payload exceeds 48 KiB limit" }
         val recipientKey = KeyFactory.getInstance("RSA")
             .generatePublic(X509EncodedKeySpec(recipientRsaPublicKeyX509))
@@ -72,6 +72,7 @@ class GuardianCrypto(
         val iv = ByteArray(12).also(SecureRandom()::nextBytes)
         val aes = Cipher.getInstance("AES/GCM/NoPadding")
         aes.init(Cipher.ENCRYPT_MODE, SecretKeySpec(contentKeyBytes, "AES"), GCMParameterSpec(128, iv))
+        aes.updateAAD(associatedData)
         val ciphertext = aes.doFinal(plainText)
 
         val rsa = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
@@ -83,7 +84,7 @@ class GuardianCrypto(
         return EncryptedPayload(wrappedKey, iv, ciphertext)
     }
 
-    fun decryptForSelf(payload: EncryptedPayload): ByteArray {
+    fun decryptForSelf(payload: EncryptedPayload, associatedData: ByteArray = byteArrayOf()): ByteArray {
         val privateKey = encryptionKeyPair().private
         val rsa = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
         rsa.init(Cipher.DECRYPT_MODE, privateKey, OAEPParameterSpec(
@@ -93,6 +94,7 @@ class GuardianCrypto(
         return try {
             val aes = Cipher.getInstance("AES/GCM/NoPadding")
             aes.init(Cipher.DECRYPT_MODE, SecretKeySpec(contentKey, "AES"), GCMParameterSpec(128, payload.iv))
+            aes.updateAAD(associatedData)
             aes.doFinal(payload.ciphertext)
         } finally {
             contentKey.fill(0)
