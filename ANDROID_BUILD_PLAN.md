@@ -1,6 +1,6 @@
 # MIMO Guardian Android
 
-Independent Android-native Kotlin implementation by Stack Core Systems / Media First. The original hackathon repository is separate and is not modified by this project.
+Independent Android-native Kotlin implementation. The original competition repository is separate and is not modified by this project.
 
 ## Implemented foundation
 
