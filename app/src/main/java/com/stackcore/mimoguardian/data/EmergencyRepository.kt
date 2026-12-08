@@ -30,6 +30,9 @@ class EmergencyRepository(private val db:GuardianDatabase){
  suspend fun pendingEnvelopes(now:Long)=dao.pendingRelay(now).map{
   StoredEmergencyEnvelope(it.toPacket(),it.signedEnvelopeBytes)
  }
+ suspend fun updateRelayEnvelope(packet:EmergencyPacket,bytes:ByteArray)=db.withTransaction {
+  dao.updateRelayEnvelope(packet.sosId,packet.hopCount,bytes)
+ }
  suspend fun pruneExpired(now:Long)=dao.deleteExpired(now)
  suspend fun activeCount(now:Long)=dao.activeCount(now)
 }
