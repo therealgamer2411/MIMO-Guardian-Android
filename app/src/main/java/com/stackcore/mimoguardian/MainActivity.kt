@@ -12,8 +12,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -28,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.stackcore.mimoguardian.mesh.GuardianMeshService
+import com.stackcore.mimoguardian.dispatch.GuardianProfileStore
 import com.stackcore.mimoguardian.platform.GuardianPermissionPolicy
 import com.stackcore.mimoguardian.ui.TrustedContactsDialog
 
@@ -45,6 +51,10 @@ private fun GuardianHome() {
     var showTrustedContacts by remember { mutableStateOf(false) }
     var fallEnabled by remember { mutableStateOf(false) }
     var enableFallAfterPermission by remember { mutableStateOf(false) }
+    var showEmergencyProfile by remember { mutableStateOf(false) }
+    val profileStore = remember { GuardianProfileStore(context) }
+    var profileName by remember { mutableStateOf(profileStore.read().displayName) }
+    var profileEmail by remember { mutableStateOf(profileStore.read().email) }
     val manualSosLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
     }
@@ -77,10 +87,33 @@ private fun GuardianHome() {
         TrustedContactsDialog(onDismiss = { showTrustedContacts = false })
     }
 
+    if (showEmergencyProfile) {
+        AlertDialog(
+            onDismissRequest = { showEmergencyProfile = false },
+            title = { Text("بيانات تقرير الطوارئ") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = profileName, onValueChange = { profileName = it }, label = { Text("الاسم") }, singleLine = true)
+                    OutlinedTextField(value = profileEmail, onValueChange = { profileEmail = it }, label = { Text("البريد الإلكتروني لاستقبال البلاغ") }, singleLine = true)
+                    Text("تُستخدم هذه البيانات عند إرسال تقرير الطوارئ عبر الإنترنت. تظل الاستغاثة المحلية عبر Mesh متاحة عند انقطاع الإنترنت.", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    profileStore.save(profileName, profileEmail)
+                    showEmergencyProfile = false
+                }) { Text("حفظ") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmergencyProfile = false }) { Text("إغلاق") }
+            }
+        )
+    }
+
     MaterialTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text("MIMO GUARDIAN", style = MaterialTheme.typography.headlineMedium)
@@ -184,6 +217,9 @@ private fun GuardianHome() {
 
                 OutlinedButton(onClick = { showTrustedContacts = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("إدارة جهات الاتصال الموثوقة")
+                }
+                OutlinedButton(onClick = { showEmergencyProfile = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("بيانات تقرير الطوارئ: الاسم والبريد")
                 }
 
                 Text(
