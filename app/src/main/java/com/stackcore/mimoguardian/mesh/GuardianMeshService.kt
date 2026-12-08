@@ -35,6 +35,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private lateinit var notificationManager: NotificationManager
     private var sensorMonitor: GuardianSensorMonitor? = null
     private var pendingFallJob: Job? = null
+    private var relayRetryJob: Job? = null
     private var locationTracker: GuardianLocationTracker? = null
     private var activeIncident: EmergencyPacket? = null
 
@@ -95,6 +96,18 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             this
         )
         transport.start()
+
+        // Durable store-and-forward retry: disconnected or temporarily unavailable peers
+        // receive pending incidents on the next retry or immediately on reconnection.
+        relayRetryJob?.cancel()
+        relayRetryJob = serviceScope.launch {
+            while (isActive) {
+                delay(RELAY_RETRY_INTERVAL_MS)
+                if (::router.isInitialized) {
+                    router.replayPending(System.currentTimeMillis())
+                }
+            }
+        }
 
         // Restore an unexpired incident created by this phone after process recreation.
         serviceScope.launch {
@@ -281,6 +294,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     private fun stopTransport() {
+        relayRetryJob?.cancel()
+        relayRetryJob = null
         if (::transport.isInitialized) transport.stop()
     }
 
@@ -355,6 +370,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         private const val SERVICE_NOTIFICATION_ID = 4101
         private const val FALL_NOTIFICATION_ID = 4102
         private const val FALL_CONFIRMATION_WINDOW_MS = 20_000L
+        private const val RELAY_RETRY_INTERVAL_MS = 30_000L
         private const val FALL_CANCEL_REQUEST = 4103
     }
 }
