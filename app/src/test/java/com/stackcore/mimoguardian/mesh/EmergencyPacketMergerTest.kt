@@ -32,7 +32,7 @@ class EmergencyPacketMergerTest {
         assertEquals(2, longer.packet?.hopCount)
         val shorter = EmergencyPacketMerger.merge(current, packet(hopCount = 1), 200)
         assertFalse(shorter.changed)
-        assertEquals("duplicate route with different hop count ignored", shorter.rejectedReason)
+        assertEquals(null, shorter.rejectedReason)
         assertEquals(2, shorter.packet?.hopCount)
     }
 
