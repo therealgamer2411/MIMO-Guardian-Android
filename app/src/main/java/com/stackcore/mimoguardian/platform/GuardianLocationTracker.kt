@@ -42,7 +42,6 @@ class GuardianLocationTracker(
                 if (manager.isProviderEnabled(provider)) {
                     manager.requestLocationUpdates(provider, MIN_INTERVAL_MS, MIN_DISTANCE_METERS, this, Looper.getMainLooper())
                     providerStarted = true
-                    manager.getLastKnownLocation(provider)?.let(::emit)
                 }
             } catch (_: IllegalArgumentException) {
                 // Provider is not available on this device.
@@ -76,7 +75,8 @@ class GuardianLocationTracker(
     @Synchronized
     private fun emit(location: Location) {
         if (!location.latitude.isFinite() || !location.longitude.isFinite()) return
-        val capturedAt = maxOf(System.currentTimeMillis(), lastCapturedAt + 1)
+        val capturedAt = location.time
+        if (capturedAt <= lastCapturedAt) return
         lastCapturedAt = capturedAt
         sequence += 1
         onLocation(
