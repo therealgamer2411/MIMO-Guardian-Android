@@ -55,7 +55,6 @@ class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Un
         runCatching { model?.close() }; model = null
     }
 
-    @Volatile private var lastEnrollmentVectorHash: Int? = null
     @Volatile private var lastEnrollmentVectorAt = 0L
 
     private val listener = object : RecognitionListener {
@@ -90,7 +89,6 @@ class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Un
             val now = System.currentTimeMillis()
             synchronized(enrollmentVectors) {
                 if (now - lastEnrollmentVectorAt < 2_000L) return
-                lastEnrollmentVectorHash = hash
                 lastEnrollmentVectorAt = now
                 if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
                     enrollmentVectors.add(vector.copyOf())
