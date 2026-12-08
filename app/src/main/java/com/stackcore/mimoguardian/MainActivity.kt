@@ -226,7 +226,10 @@ private fun GuardianApplicationUi() {
                             ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENROLL_VOICE))
                         else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
                     },
-                    onSkipVoice = { onboardingPrefs.edit().putBoolean("voice_skipped_v1", true).apply() },
+                    onSkipVoice = {
+                        onboardingPrefs.edit().putBoolean("voice_skipped_v1", true).apply()
+                        context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_VOICE))
+                    },
                     onFinish = {
                         onboardingPrefs.edit().putBoolean("complete_v1", true).apply()
                         onboardingComplete = true
