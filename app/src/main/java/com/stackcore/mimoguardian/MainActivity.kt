@@ -67,7 +67,7 @@ private fun GuardianHome() {
                 StatusCard("Guardian Core", "Not yet calibrated", "Sensor integration pending")
                 StatusCard("MIMO Mesh", if (relayEnabled) "Starting" else "Not connected",
                     "Nearby relay works without mobile internet when supported radios and permissions are available")
-                StatusCard("Emergency relay", "Standby", "Incoming authenticated alerts are stored and forwarded automatically")
+                StatusCard("Emergency relay", "Standby", "Incoming signed alerts are stored and forwarded automatically")
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = {
