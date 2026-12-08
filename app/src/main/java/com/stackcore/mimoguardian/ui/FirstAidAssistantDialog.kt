@@ -109,7 +109,7 @@ private fun OfflineFirstAid(tts: TextToSpeech?) {
         "إذا كان المصاب يتنفس لكنه فاقد الوعي، راقب التنفس باستمرار ولا تعطِه طعامًا أو شرابًا.",
         "ابقَ مع المصاب، وشارك موقعك مع خدمات الطوارئ وشخص موثوق."
     )
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("إرشادات محلية تعمل دون إنترنت", style = MaterialTheme.typography.titleMedium)
         steps.forEachIndexed { index, step ->
             ElevatedCard {
