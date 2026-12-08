@@ -23,6 +23,7 @@ class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Un
     private val enrollmentVectors = mutableListOf<FloatArray>()
     @Volatile private var enrollmentMode = false
     private var lastAlertAt = 0L
+    private var lastEnrollmentHintAt = 0L
 
     @Synchronized @Throws(IOException::class)
     fun start(speechPath: String, speakerPath: String, enroll: Boolean) {
@@ -60,7 +61,16 @@ class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Un
         override fun onResult(hypothesis: String?) {
             if (!running.get() || hypothesis.isNullOrBlank()) return
             val parsed = runCatching { JSONObject(hypothesis) }.getOrNull() ?: return
-            val vector = parseSpeakerVector(parsed) ?: return
+            val vector = parseSpeakerVector(parsed)
+            if (enrollmentMode && vector == null) {
+                val now = System.currentTimeMillis()
+                if (now - lastEnrollmentHintAt >= 3000L) {
+                    lastEnrollmentHintAt = now
+                    onStatus("لم نلتقط عينة صوتية صالحة بعد. اقترب من الهاتف وتحدث بجملة كاملة بصوتك الطبيعي.")
+                }
+                return
+            }
+            if (vector == null) return
             if (enrollmentMode) {
                 synchronized(enrollmentVectors) {
                     if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
@@ -96,7 +106,9 @@ class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Un
         val a = json.optJSONArray("spk") ?: return null
         if (a.length() < 64) return null
         val vector = FloatArray(a.length()) { a.optDouble(it, Double.NaN).toFloat() }
-        return if (vector.any { !it.isFinite() }) null else vector
+        if (vector.any { !it.isFinite() }) return null
+        val energy = vector.sumOf { (it * it).toDouble() }
+        return if (!energy.isFinite() || energy < 1e-10) null else vector
     }
     private fun String.normalizeArabic() = lowercase(Locale.ROOT)
         .replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
