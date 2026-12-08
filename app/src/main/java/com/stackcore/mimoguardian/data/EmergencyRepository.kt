@@ -24,8 +24,9 @@ class EmergencyRepository(private val db:GuardianDatabase){
   val merged=EmergencyPacketMerger.merge(existing?.toPacket(),packet,now)
   if(merged.changed && merged.packet!=null) {
    val envelopeToKeep = when {
-    existing==null -> signedEnvelopeBytes
+    existing == null -> signedEnvelopeBytes
     packet.revision > existing.revision -> signedEnvelopeBytes
+    packet.revision == existing.revision && packet.hopCount < existing.hopCount -> signedEnvelopeBytes
     else -> existing.signedEnvelopeBytes
    }
    dao.put(EmergencyEntity.from(merged.packet,envelopeToKeep))
@@ -44,7 +45,8 @@ class EmergencyRepository(private val db:GuardianDatabase){
   StoredEmergencyEnvelope(it.toPacket(),it.signedEnvelopeBytes)
  }
  suspend fun updateRelayEnvelope(packet:EmergencyPacket,bytes:ByteArray)=db.withTransaction {
-  dao.updateRelayEnvelope(packet.sosId,bytes)
+  // Persist route metadata and the exact authenticated envelope atomically.
+  dao.put(EmergencyEntity.from(packet, bytes))
  }
  suspend fun pruneExpired(now:Long)=dao.deleteExpired(now)
  suspend fun activeCount(now:Long)=dao.activeCount(now)
