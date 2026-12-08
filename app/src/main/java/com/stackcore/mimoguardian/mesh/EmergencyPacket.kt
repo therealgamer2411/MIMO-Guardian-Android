@@ -22,8 +22,9 @@ data class LocationFix(
 }
 
 /**
- * Versioned incident envelope. Routing metadata is separate from the encrypted victim payload.
- * Signatures and recipient encryption must be verified by the transport boundary before trust.
+ * A packet is an origin-signed incident snapshot. Every origin state change (including a
+ * location update) increments revision. hopCount is mutable routing metadata and is not
+ * covered by the origin signature.
  */
 data class EmergencyPacket(
     val sosId: String = UUID.randomUUID().toString(),
@@ -52,10 +53,7 @@ data class EmergencyPacket(
     }
 
     fun isExpired(nowEpochMs: Long): Boolean = nowEpochMs >= expiresAtEpochMs
-
-    /** Terminal state updates are also relayed; otherwise cancellation could die at one hop. */
-    fun canRelay(nowEpochMs: Long): Boolean =
-        !isExpired(nowEpochMs) && hopCount < maxHops
+    fun canRelay(nowEpochMs: Long): Boolean = !isExpired(nowEpochMs) && hopCount < maxHops
 
     fun forwarded(): EmergencyPacket {
         require(hopCount < maxHops) { "Maximum relay hop count reached" }
@@ -63,7 +61,7 @@ data class EmergencyPacket(
     }
 }
 
-/** Deterministic merge rules shared by memory and persistent repositories. */
+/** Merge whole origin snapshots by revision; routing hops are monotonic and independent. */
 object EmergencyPacketMerger {
     data class Result(
         val packet: EmergencyPacket?,
@@ -72,53 +70,55 @@ object EmergencyPacketMerger {
         val rejectedReason: String? = null
     )
 
-    fun merge(
-        current: EmergencyPacket?,
-        incoming: EmergencyPacket,
-        nowEpochMs: Long
-    ): Result {
-        if (incoming.isExpired(nowEpochMs)) {
-            return Result(current, false, false, "expired")
-        }
-        if (current == null) {
-            return Result(incoming, incoming.status == EmergencyStatus.ACTIVE, true)
-        }
+    fun merge(current: EmergencyPacket?, incoming: EmergencyPacket, nowEpochMs: Long): Result {
+        if (incoming.isExpired(nowEpochMs)) return Result(current, false, false, "expired")
+        if (current == null) return Result(incoming, incoming.status == EmergencyStatus.ACTIVE, true)
+
         if (current.sosId != incoming.sosId ||
             current.originId != incoming.originId ||
             current.kind != incoming.kind ||
-            current.createdAtEpochMs != incoming.createdAtEpochMs
-        ) {
-            return Result(current, false, false, "incident identity mismatch")
+            current.createdAtEpochMs != incoming.createdAtEpochMs ||
+            current.expiresAtEpochMs != incoming.expiresAtEpochMs ||
+            current.maxHops != incoming.maxHops
+        ) return Result(current, false, false, "incident identity mismatch")
+
+        val nextHopCount = maxOf(current.hopCount, incoming.hopCount)
+        val incomingIsNewer = incoming.revision > current.revision
+
+        val next = if (incomingIsNewer) {
+            val currentLocationSequence = current.location?.sequence ?: -1L
+            val incomingLocationSequence = incoming.location?.sequence ?: -1L
+            current.copy(
+                hopCount = nextHopCount,
+                location = if (incomingLocationSequence >= currentLocationSequence) {
+                    incoming.location
+                } else current.location,
+                status = incoming.status,
+                revision = incoming.revision,
+                updatedAtEpochMs = maxOf(current.updatedAtEpochMs, incoming.updatedAtEpochMs),
+                opaqueEncryptedDetails = incoming.opaqueEncryptedDetails ?: current.opaqueEncryptedDetails
+            )
+        } else {
+            current.copy(hopCount = nextHopCount)
         }
 
-        val incomingFix = incoming.location
-        val currentFix = current.location
-        val locationIsNewer = incomingFix != null &&
-            (currentFix == null || incomingFix.sequence > currentFix.sequence)
-
-        val statusIsNewer = incoming.revision > current.revision
-        val nextStatus = if (statusIsNewer) incoming.status else current.status
-        val nextRevision = maxOf(current.revision, incoming.revision)
-        val nextUpdatedAt = if (statusIsNewer) {
-            maxOf(current.updatedAtEpochMs, incoming.updatedAtEpochMs)
-        } else current.updatedAtEpochMs
-        val nextHops = minOf(current.hopCount, incoming.hopCount)
-        val nextDetails = if (statusIsNewer && incoming.opaqueEncryptedDetails != null) {
-            incoming.opaqueEncryptedDetails
-        } else current.opaqueEncryptedDetails
-
-        val merged = current.copy(
-            hopCount = nextHops,
-            location = if (locationIsNewer) incomingFix else currentFix,
-            status = nextStatus,
-            revision = nextRevision,
-            updatedAtEpochMs = nextUpdatedAt,
-            opaqueEncryptedDetails = nextDetails
-        )
-        val changed = merged != current ||
-            !merged.opaqueEncryptedDetails.contentEqualsNullable(current.opaqueEncryptedDetails)
-        return Result(merged, false, changed)
+        val changed = !sameSnapshotAndRoute(next, current)
+        return Result(next, false, changed)
     }
+
+    private fun sameSnapshotAndRoute(a: EmergencyPacket, b: EmergencyPacket): Boolean =
+        a.sosId == b.sosId &&
+            a.originId == b.originId &&
+            a.kind == b.kind &&
+            a.createdAtEpochMs == b.createdAtEpochMs &&
+            a.expiresAtEpochMs == b.expiresAtEpochMs &&
+            a.hopCount == b.hopCount &&
+            a.maxHops == b.maxHops &&
+            a.location == b.location &&
+            a.status == b.status &&
+            a.revision == b.revision &&
+            a.updatedAtEpochMs == b.updatedAtEpochMs &&
+            a.opaqueEncryptedDetails.contentEqualsNullable(b.opaqueEncryptedDetails)
 
     private fun ByteArray?.contentEqualsNullable(other: ByteArray?): Boolean = when {
         this == null && other == null -> true
