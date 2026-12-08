@@ -89,7 +89,7 @@ class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Un
             val hash = vector.contentHashCode()
             val now = System.currentTimeMillis()
             synchronized(enrollmentVectors) {
-                if (hash == lastEnrollmentVectorHash && now - lastEnrollmentVectorAt < 2_500L) return
+                if (now - lastEnrollmentVectorAt < 2_000L) return
                 lastEnrollmentVectorHash = hash
                 lastEnrollmentVectorAt = now
                 if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
