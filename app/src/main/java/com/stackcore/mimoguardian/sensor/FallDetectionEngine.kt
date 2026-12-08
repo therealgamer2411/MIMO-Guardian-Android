@@ -116,7 +116,7 @@ class FallDetectionEngine(
             if (stillnessStartedAt == null) stillnessStartedAt = elapsedMs
             val stillFor = elapsedMs - (stillnessStartedAt ?: elapsedMs)
             if (stillFor >= requiredStillnessMs) {
-                val confidence = calculateConfidence(gyroFresh)
+                val confidence = calculateConfidence()
                 val candidate = if (confidence >= minimumConfidence) {
                     PossibleFallCandidate(
                         impactAtElapsedMs = activeImpactAt,
@@ -147,11 +147,13 @@ class FallDetectionEngine(
         cooldownUntil = 0L
     }
 
-    private fun calculateConfidence(gyroFresh: Boolean): Double {
+    private fun calculateConfidence(): Double {
         val freeFallScore = 0.25
         val impactScore = 0.25 + min(0.15, ((peakImpactG - impactThresholdG) / 5.0).coerceAtLeast(0.0))
+        // Rotation is captured at impact and during the post-impact window.
+        // Do not discard valid impact-time evidence merely because the gyro sample
+        // is no longer "fresh" several seconds later when stillness is confirmed.
         val rotationScore = when {
-            !gyroFresh -> 0.05
             peakAngularVelocity >= 1.5 -> 0.20
             peakAngularVelocity >= 0.65 -> 0.12
             else -> 0.05
