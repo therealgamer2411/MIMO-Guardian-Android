@@ -108,6 +108,18 @@ private fun GuardianHome() {
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = {
+                        ContextCompat.startForegroundService(
+                            context,
+                            Intent(context, GuardianMeshService::class.java)
+                                .setAction(GuardianMeshService.ACTION_RESOLVE_INCIDENT)
+                        )
+                    }) {
+                        Text("إنهاء الاستغاثة النشطة")
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = {
                         val required = GuardianPermissionPolicy.relayPermissions()
                         val missing = GuardianPermissionPolicy.missing(context, required)
