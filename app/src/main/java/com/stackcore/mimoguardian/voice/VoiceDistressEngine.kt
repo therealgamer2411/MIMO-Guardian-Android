@@ -55,41 +55,73 @@ class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Un
         runCatching { model?.close() }; model = null
     }
 
+    @Volatile private var lastEnrollmentVectorHash: Int? = null
+    @Volatile private var lastEnrollmentVectorAt = 0L
+
     private val listener = object : RecognitionListener {
         override fun onPartialResult(hypothesis: String?) = Unit
-        override fun onResult(hypothesis: String?) {
-            if (!running.get() || hypothesis.isNullOrBlank()) return
-            val parsed = runCatching { JSONObject(hypothesis) }.getOrNull() ?: return
-            val vector = parseSpeakerVector(parsed) ?: return
-            if (enrollmentMode) {
-                synchronized(enrollmentVectors) {
-                    if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
-                        enrollmentVectors.add(vector)
-                        onStatus("تم التقاط عينة ${enrollmentVectors.size}/${VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES} — واصل التحدث")
-                    }
-                    if (enrollmentVectors.size >= VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
-                        runCatching { store.save(enrollmentVectors.toList()) }
-                            .onSuccess { enrollmentMode = false; stop(); onEnrolled() }
-                            .onFailure { onStatus("فشل حفظ بصمة الصوت: ${it.message ?: "خطأ"}") }
-                    }
-                }
-                return
-            }
-            val phrase = parsed.optString("text", "").normalizeArabic()
-            if (!isDistressPhrase(phrase)) return
-            val score = store.similarity(vector) ?: return
-            if (score < OWNER_MATCH_THRESHOLD) {
-                onStatus("تم تجاهل العبارة: بصمة المتحدث لا تطابق صاحب الحساب (درجة ${"%.2f".format(Locale.US, score)})")
-                return
-            }
-            val now = System.currentTimeMillis()
-            if (now - lastAlertAt < ALERT_COOLDOWN_MS) return
-            lastAlertAt = now
-            onOwnerDistress(phrase, score)
+
+        // Vosk may emit a segment result and then a final result for the same utterance.
+        // Both callbacks are consumed; enrollment de-duplicates identical speaker vectors.
+        override fun onResult(hypothesis: String?) = consumeRecognizedResult(hypothesis)
+        override fun onFinalResult(hypothesis: String?) = consumeRecognizedResult(hypothesis)
+
+        override fun onError(exception: Exception?) {
+            if (running.get()) onStatus("تعطلت المراقبة الصوتية: ${exception?.message ?: "خطأ ميكروفون"}")
         }
-        override fun onFinalResult(hypothesis: String?) = Unit
-        override fun onError(exception: Exception?) { if (running.get()) onStatus("تعطلت المراقبة الصوتية: ${exception?.message ?: "خطأ ميكروفون"}") }
         override fun onTimeout() = Unit
+    }
+
+    private fun consumeRecognizedResult(hypothesis: String?) {
+        if (!running.get() || hypothesis.isNullOrBlank()) return
+        val parsed = runCatching { JSONObject(hypothesis) }.getOrNull() ?: return
+        val phrase = parsed.optString("text", "").normalizeArabic()
+        val vector = parseSpeakerVector(parsed) ?: run {
+            if (enrollmentMode && phrase.length >= 3) onStatus("تم سماع الكلام، لكن لم تصل عينة بصمة صالحة بعد — اقترب من الهاتف وتحدث بوضوح")
+            return
+        }
+
+        if (enrollmentMode) {
+            if (phrase.length < 3) {
+                onStatus("لم تكن العبارة واضحة بما يكفي؛ أعد جملة قصيرة بصوت طبيعي")
+                return
+            }
+            val hash = vector.contentHashCode()
+            val now = System.currentTimeMillis()
+            synchronized(enrollmentVectors) {
+                if (hash == lastEnrollmentVectorHash && now - lastEnrollmentVectorAt < 2_500L) return
+                lastEnrollmentVectorHash = hash
+                lastEnrollmentVectorAt = now
+                if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
+                    enrollmentVectors.add(vector.copyOf())
+                    onStatus("تم تسجيل العينة ${enrollmentVectors.size}/${VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES}. توقف لحظة ثم قل جملة مختلفة.")
+                }
+                if (enrollmentVectors.size >= VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
+                    runCatching { store.save(enrollmentVectors.toList()) }
+                        .onSuccess {
+                            enrollmentMode = false
+                            stop()
+                            onEnrolled()
+                        }
+                        .onFailure { onStatus("فشل حفظ بصمة الصوت: ${it.message ?: "خطأ غير معروف"}") }
+                }
+            }
+            return
+        }
+
+        if (!isDistressPhrase(phrase)) return
+        val score = store.similarity(vector) ?: run {
+            onStatus("لا توجد بصمة صوت محفوظة أو تعذر قراءتها؛ أعد تسجيل بصمة صاحب الحساب")
+            return
+        }
+        if (score < OWNER_MATCH_THRESHOLD) {
+            onStatus("تم سماع عبارة استغاثة لكن بصمة المتحدث غير مطابقة لصاحب الحساب")
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastAlertAt < ALERT_COOLDOWN_MS) return
+        lastAlertAt = now
+        onOwnerDistress(phrase, score)
     }
 
     private fun parseSpeakerVector(json: JSONObject): FloatArray? {
