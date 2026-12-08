@@ -95,8 +95,9 @@ fun MimoOnboardingScreen(
                             progress = { ((Regex("(\\d)/4").find(voiceStatus)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f) / 4f).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape), color = Glow, trackColor = Color(0xFF293746)
                         )
-                        ActionButton(if (started) "التسجيل جارٍ…" else "بدء تسجيل البصمة", { started = true; onStartVoiceEnrollment() }, !started)
-                        TextButton(onClick = onSkipVoice) { Text("المتابعة دون بصمة صوتية", color = MutedText) }
+                        val canRetry = listOf("تعذر", "فشل", "تعطلت", "لم يتم منح").any { voiceStatus.contains(it) }
+                        ActionButton(if (started && !canRetry) "التسجيل جارٍ…" else if (canRetry) "إعادة محاولة التسجيل" else "بدء تسجيل البصمة", { started = true; onStartVoiceEnrollment() }, !started || canRetry)
+                        TextButton(onClick = { onSkipVoice(); stage = 3 }) { Text("المتابعة دون بصمة صوتية", color = MutedText) }
                         Text("السقوط وSOS اليدوي يعملان بصورة مستقلة عن البصمة.", color = Warn, fontSize = 10.sp, textAlign = TextAlign.Center)
                     }
                     else -> Panel("أنت جاهز", "تم تجهيز ملفك الشخصي. يمكنك الآن الدخول إلى لوحة الحماية.") {
@@ -112,7 +113,7 @@ fun MimoOnboardingScreen(
                     repeat(4) { i -> Box(Modifier.width(if (i == stage) 25.dp else 7.dp).height(5.dp).clip(CircleShape).background(if (i <= stage) Glow else Color(0xFF263342))) }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(if (stage == 3) "اكتمل الإعداد" else "الخطوة \${stage + 1} من 4", color = MutedText, fontSize = 10.sp)
+                Text(if (stage == 3) "اكتمل الإعداد" else "الخطوة ${stage + 1} من 4", color = MutedText, fontSize = 10.sp)
             }
         }
     }
