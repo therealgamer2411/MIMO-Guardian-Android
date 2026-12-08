@@ -91,8 +91,10 @@ object EmergencyPacketMerger {
                 return Result(current, false, false, "signed snapshot regresses timestamp or location sequence")
             }
         } else if (incoming.revision == current.revision) {
-            val sameOriginSnapshot = incoming.copy(hopCount = current.hopCount) ==
-                current.copy(hopCount = current.hopCount)
+            val sameOriginSnapshot = sameSnapshotAndRoute(
+                incoming.copy(hopCount = current.hopCount),
+                current
+            )
             if (!sameOriginSnapshot) {
                 return Result(current, false, false, "conflicting signed snapshot at same revision")
             }
