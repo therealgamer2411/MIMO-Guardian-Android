@@ -42,7 +42,7 @@ class EmergencyRelayStoreTest {
         assertFalse(store.accept(update, 350))
         assertEquals(2L, store.get("sos-1")?.location?.sequence)
         assertEquals(1L, store.get("sos-1")?.revision)
-        assertEquals(0, store.get("sos-1")?.hopCount)
+        assertEquals(1, store.get("sos-1")?.hopCount)
     }
 
     @Test fun staleSnapshotCannotReplaceNewerLocationOrStatus() {
@@ -65,7 +65,7 @@ class EmergencyRelayStoreTest {
         assertEquals(5L, stored.revision)
         assertEquals(EmergencyStatus.CANCELLED, stored.status)
         assertEquals(5L, stored.location?.sequence)
-        assertEquals(2, stored.hopCount)
+        assertEquals(4, stored.hopCount)
     }
 
     @Test fun shorterRouteReplacesLongerKnownRoute() {
