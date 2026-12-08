@@ -27,6 +27,44 @@ class GuardianLocationTracker(
     private var lastCapturedAt = 0L
 
     @Suppress("MissingPermission")
+    /**
+     * Returns a recent cached fix for the first SOS snapshot. Old cached positions are
+     * deliberately rejected; live provider updates continue after the incident starts.
+     */
+    @Synchronized
+    fun bestEffortLastKnownFix(maxAgeMs: Long = MAX_CACHED_LOCATION_AGE_MS): LocationFix? {
+        require(maxAgeMs >= 0)
+        if (!hasLocationPermission()) return null
+        val now = System.currentTimeMillis()
+        val candidate = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .mapNotNull { provider ->
+                try {
+                    manager.getLastKnownLocation(provider)
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            }
+            .filter { location ->
+                val age = now - location.time
+                age in -MAX_FUTURE_LOCATION_SKEW_MS..maxAgeMs &&
+                    location.latitude.isFinite() && location.longitude.isFinite()
+            }
+            .minByOrNull { if (it.hasAccuracy()) it.accuracy else Float.MAX_VALUE }
+            ?: return null
+        if (candidate.time <= lastCapturedAt) return null
+        lastCapturedAt = candidate.time
+        sequence += 1
+        return LocationFix(
+            latitude = candidate.latitude,
+            longitude = candidate.longitude,
+            accuracyMeters = if (candidate.hasAccuracy()) candidate.accuracy else null,
+            capturedAtEpochMs = candidate.time,
+            sequence = sequence
+        )
+    }
+
     @Synchronized
     fun start(): Boolean {
         if (running) return true
@@ -95,6 +133,8 @@ class GuardianLocationTracker(
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     companion object {
+        private const val MAX_CACHED_LOCATION_AGE_MS = 120_000L
+        private const val MAX_FUTURE_LOCATION_SKEW_MS = 5_000L
         private const val MIN_INTERVAL_MS = 15_000L
         private const val MIN_DISTANCE_METERS = 10f
     }
