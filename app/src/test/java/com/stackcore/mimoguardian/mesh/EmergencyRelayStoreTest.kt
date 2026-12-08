@@ -68,13 +68,13 @@ class EmergencyRelayStoreTest {
         assertEquals(4, stored.hopCount)
     }
 
-    @Test fun shorterRouteReplacesLongerKnownRoute() {
+    @Test fun firstRouteIsStableAndLaterHopRollbackIsIgnored() {
         val store = EmergencyRelayStore()
         store.accept(packet(hopCount = 4), 200)
         store.accept(packet(hopCount = 1), 201)
-        assertEquals(1, store.get("sos-1")?.hopCount)
+        assertEquals(4, store.get("sos-1")?.hopCount)
         assertFalse(store.accept(packet(hopCount = 3), 202))
-        assertEquals(1, store.get("sos-1")?.hopCount)
+        assertEquals(4, store.get("sos-1")?.hopCount)
     }
 
     @Test fun newerRevisionCancelsAndCancellationRemainsRelayable() {
