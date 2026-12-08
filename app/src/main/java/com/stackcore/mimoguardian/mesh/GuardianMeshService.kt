@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.stackcore.mimoguardian.GuardianApplication
 import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
 import com.stackcore.mimoguardian.security.GuardianCrypto
@@ -222,6 +223,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
 
     private fun startIncidentLocationTracking() {
         if (locationTracker != null) return
+        promoteToLocationForeground()
         locationTracker = GuardianLocationTracker(applicationContext, onLocation = { fix ->
             serviceScope.launch {
                 val current = activeIncident ?: return@launch
@@ -240,6 +242,25 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         }, onUnavailable = {
             updateServiceNotification("الموقع غير متاح حاليًا — ستظل الاستغاثة تعمل دون تحديث موقع جديد")
         }).also { tracker -> if (!tracker.start()) locationTracker = null }
+    }
+
+    /**
+     * Android 10+ requires the running foreground service to declare the location
+     * type before continuous location updates are started. Keep CONNECTED_DEVICE
+     * as the base type and add LOCATION only after a runtime location grant.
+     */
+    private fun promoteToLocationForeground() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val hasLocationPermission =
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasLocationPermission) return
+        startForeground(
+            SERVICE_NOTIFICATION_ID,
+            serviceNotification("استغاثة نشطة — مشاركة الموقع قيد التشغيل"),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        )
     }
 
     private fun stopIncidentLocationTracking() {
