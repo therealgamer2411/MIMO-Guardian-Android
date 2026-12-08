@@ -81,11 +81,9 @@ class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Un
         }
 
         if (enrollmentMode) {
-            if (phrase.length < 3) {
-                onStatus("لم تكن العبارة واضحة بما يكفي؛ أعد جملة قصيرة بصوت طبيعي")
-                return
-            }
-            val hash = vector.contentHashCode()
+            // Enrollment is speaker modeling, not speech transcription. Do not reject
+            // a valid speaker vector just because the compact Arabic ASR model failed
+            // to recognize an Egyptian-dialect utterance.
             val now = System.currentTimeMillis()
             synchronized(enrollmentVectors) {
                 if (now - lastEnrollmentVectorAt < 2_000L) return
