@@ -101,7 +101,7 @@ object EmergencyPacketMerger {
             if (incoming.hopCount != current.hopCount) {
                 // Keep the first authenticated route for this revision. This prevents
                 // a later duplicate from resetting or cycling the hop counter.
-                return Result(current, false, false, "duplicate route with different hop count ignored")
+                return Result(current, false, false)
             }
         }
 
