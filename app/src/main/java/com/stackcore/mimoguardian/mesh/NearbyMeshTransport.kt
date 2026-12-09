@@ -3,7 +3,6 @@ package com.stackcore.mimoguardian.mesh
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.content.Context
-import android.net.wifi.WifiManager
 import com.stackcore.mimoguardian.platform.GuardianPermissionPolicy
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.ConnectionInfo
@@ -120,12 +119,14 @@ class NearbyMeshTransport(
             return
         }
         val bluetoothOn = appContext.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
-        val wifiOn = appContext.getSystemService(WifiManager::class.java)?.isWifiEnabled == true
-        if (!bluetoothOn || !wifiOn) {
+        // Nearby Connections can select among its supported radio transports. Do not
+        // disable the whole mesh merely because the Wi-Fi toggle is off; Bluetooth
+        // discovery/transport may still be available on this device.
+        if (!bluetoothOn) {
             started = false
             client.stopAdvertising()
             client.stopDiscovery()
-            listener.onTransportError("Bluetooth and Wi-Fi must be enabled. Guardian will retry discovery while its foreground service remains active.")
+            listener.onTransportError("Bluetooth is disabled. Guardian will retry discovery while its foreground service remains active.")
             return
         }
         if (started) return
