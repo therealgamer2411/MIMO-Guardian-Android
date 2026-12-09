@@ -51,6 +51,22 @@ class FallDetectionEngineTest {
         assertTrue((candidate?.confidence ?: 0.0) >= 0.78)
     }
 
+    @Test fun staleGyroscopeFromBeforeImpactDoesNotBlockAccelerometerOnlyFallback() {
+        val engine = FallDetectionEngine(requiredStillnessMs = 1_000)
+        // A gyro exists on the device, but its last sample is stale by the impact time.
+        engine.onGyroscope(0f, 0f, 0f, 100)
+        sample(engine, 0.2f, 0)
+        sample(engine, 0.2f, 120)
+        sample(engine, 6.0f, 400)
+        sample(engine, 1.0f, 500)
+        for (at in 1_500L..7_500L step 1_000L) {
+            assertNull(sample(engine, 1.0f, at))
+        }
+        val candidate = sample(engine, 1.0f, 8_500)
+        assertNotNull(candidate)
+        assertTrue((candidate?.confidence ?: 0.0) >= 0.78)
+    }
+
     @Test fun rejectsImpactWithoutFreeFall() {
         val engine = FallDetectionEngine(requiredStillnessMs = 1_000)
         assertNull(sample(engine, 3.5f, 100))
