@@ -2,6 +2,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Base64
 import java.util.zip.CRC32C
+import java.util.zip.ZipFile
 
 plugins {
     id("com.android.application")
@@ -121,7 +122,65 @@ val prepareBundledVoiceModels by tasks.registering {
             }
         }
 
-
+        // Vosk is retained only as the local speaker-embedding front-end; Moonshine performs ASR.
+        data class ModelArchive(val fileName: String, val url: String, val minimumBytes: Long, val requiredEntry: String)
+        val archives = listOf(
+            ModelArchive(
+                "vosk-model-small-ar-tn-0.1-linto.zip",
+                "https://alphacephei.com/vosk/models/vosk-model-small-ar-tn-0.1-linto.zip",
+                100_000_000L,
+                "am/final.mdl"
+            ),
+            ModelArchive(
+                "vosk-model-spk-0.4.zip",
+                "https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip",
+                5_000_000L,
+                "final.ext.raw"
+            )
+        )
+        archives.forEach { model ->
+            val target = File(voiceRoot, model.fileName)
+            fun isValid(file: File): Boolean {
+                if (!file.isFile || file.length() < model.minimumBytes) return false
+                return runCatching {
+                    ZipFile(file).use { zip ->
+                        val entries = zip.entries()
+                        var found = false
+                        while (entries.hasMoreElements()) {
+                            if (entries.nextElement().name.endsWith(model.requiredEntry)) found = true
+                        }
+                        found
+                    }
+                }.getOrDefault(false)
+            }
+            if (isValid(target)) {
+                logger.lifecycle("Using bundled speaker model archive: ${model.fileName}")
+            } else {
+                target.delete()
+                val partial = File(voiceRoot, model.fileName + ".part")
+                partial.delete()
+                val connection = (URL(model.url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 30_000
+                    readTimeout = 180_000
+                    instanceFollowRedirects = true
+                }
+                try {
+                    connection.connect()
+                    check(connection.responseCode in 200..299) {
+                        "Vosk speaker model download failed for ${model.fileName}: HTTP ${connection.responseCode}"
+                    }
+                    connection.inputStream.use { input ->
+                        partial.outputStream().buffered().use { output -> input.copyTo(output) }
+                    }
+                    check(isValid(partial)) { "Downloaded Vosk speaker model is incomplete: ${model.fileName}" }
+                    check(partial.renameTo(target)) { "Could not finalize Vosk speaker model: ${model.fileName}" }
+                    logger.lifecycle("Bundled speaker model archive: ${model.fileName} (${target.length()} bytes)")
+                } finally {
+                    connection.disconnect()
+                    partial.delete()
+                }
+            }
+        }
     }
 }
 tasks.named("preBuild").configure { dependsOn(prepareBundledVoiceModels) }
