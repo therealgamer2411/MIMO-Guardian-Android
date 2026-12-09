@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -389,6 +390,7 @@ private fun OnePageDashboard(
     onOpenLocationSettings: () -> Unit
 ) {
     var activeSection by remember { mutableStateOf<DashboardSection?>(null) }
+    BackHandler(enabled = activeSection != null) { activeSection = null }
     if (activeSection != null) {
         DashboardFeatureScreen(
             section = activeSection!!,
