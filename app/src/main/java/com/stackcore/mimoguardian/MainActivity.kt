@@ -290,7 +290,7 @@ private fun GuardianApplicationUi() {
                                 ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_FALL))
                                 relayEnabled = true
                                 fallEnabled = true
-                            } else fallPermissionLauncher.launch(missing)
+                            } else fallPermissionLauncher.launch(missing.toTypedArray())
                         } else {
                             context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_FALL))
                             fallEnabled = false
@@ -317,7 +317,7 @@ private fun GuardianApplicationUi() {
                             voiceListening = false
                         } else {
                             val missing = GuardianPermissionPolicy.missing(context, GuardianPermissionPolicy.relayPermissions())
-                            if (missing.isNotEmpty()) permissionLauncher.launch(missing)
+                            if (missing.isNotEmpty()) permissionLauncher.launch(missing.toTypedArray())
                             else if (!adapterEnabled()) enableBluetoothLauncher.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
                             else {
                                 ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_START))
