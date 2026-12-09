@@ -204,8 +204,10 @@ class VoiceDistressEngine(
         if (!running.get()) return
 
         val score = speakerVector?.let { store.similarity(it) } ?: NO_BIOMETRIC_SCORE
+        val decision = VoiceSosPolicy.assess(distressPhraseRecognized = true, speakerScore = score.takeIf { it >= 0f })
+        if (!decision.shouldPublish) return
         when {
-            score >= OWNER_MATCH_THRESHOLD ->
+            decision.ownerMatched ->
                 onStatus("تم التعرف على عبارة الاستغاثة وتطابق الصوت مع بصمة صاحب الحساب.")
             score >= 0f ->
                 onStatus("تم التعرف على عبارة الاستغاثة؛ الصوت غير مطابق للبصمة، لكن طلب المساعدة لن يُمنع.")
