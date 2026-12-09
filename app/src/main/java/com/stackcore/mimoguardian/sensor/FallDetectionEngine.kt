@@ -22,7 +22,7 @@ class FallDetectionEngine(
     private val requiredStillnessMs: Long = 4_500,
     private val postImpactTimeoutMs: Long = 30_000,
     private val cooldownMs: Long = 45_000,
-    private val minimumConfidence: Double = 0.86
+    private val minimumConfidence: Double = 0.78
 ) {
     private var freeFallStartedAt: Long? = null
     private var impactAt: Long? = null
@@ -191,7 +191,7 @@ class FallDetectionEngine(
     companion object {
         private const val GRAVITY_EARTH = 9.80665
         private const val GYRO_FRESHNESS_MS = 250L
-        private const val MINIMUM_FALL_ROTATION_RAD_PER_SEC = 0.85
+        private const val MINIMUM_FALL_ROTATION_RAD_PER_SEC = 1.2
         private const val ACCELEROMETER_ONLY_IMPACT_G = 4.5
         private const val ACCELEROMETER_ONLY_STILLNESS_MS = 6_000L
     }
