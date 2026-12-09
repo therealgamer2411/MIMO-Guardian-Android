@@ -213,10 +213,15 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     /** Fall is an independent emergency trigger: no microphone, speech, or owner voiceprint is required. */
     private fun onPossibleFall(candidate: PossibleFallCandidate) {
         if (pendingFallJob?.isActive == true || activeIncident?.status == EmergencyStatus.ACTIVE) return
+        runtimePrefs().edit()
+            .putBoolean(KEY_FALL_PENDING, true)
+            .putLong(KEY_FALL_STARTED_AT, System.currentTimeMillis())
+            .apply()
         showFallCountdown(candidate)
         pendingFallJob = serviceScope.launch {
             delay(FALL_CONFIRMATION_WINDOW_MS)
             stopFallWarningAlarm()
+            clearFallPendingState()
             if (!isActive || !::router.isInitialized) return@launch
             incidentRestoreJob?.join()
             // Another SOS source may have fired during the fall countdown. Never create
@@ -554,10 +559,18 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         fallWarningVibrator = null
     }
 
+    private fun clearFallPendingState() {
+        runtimePrefs().edit()
+            .putBoolean(KEY_FALL_PENDING, false)
+            .remove(KEY_FALL_STARTED_AT)
+            .apply()
+    }
+
     private fun cancelPendingFallForAnotherSos() {
         pendingFallJob?.cancel()
         pendingFallJob = null
         stopFallWarningAlarm()
+        clearFallPendingState()
         notificationManager.cancel(FALL_NOTIFICATION_ID)
     }
 
@@ -565,6 +578,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         pendingFallJob?.cancel()
         pendingFallJob = null
         stopFallWarningAlarm()
+        clearFallPendingState()
         notificationManager.cancel(FALL_NOTIFICATION_ID)
         updateServiceNotification("تم إلغاء تنبيه السقوط")
     }
@@ -733,6 +747,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         const val KEY_VOICE_LISTENING = "voice_listening"
         const val KEY_VOICE_PARTIAL = "voice_partial"
         const val KEY_VOICE_LAST_ACTIVITY = "voice_last_activity"
+        const val KEY_FALL_PENDING = "fall_pending"
+        const val KEY_FALL_STARTED_AT = "fall_started_at"
         const val KEY_PEER_COUNT = "peer_count"
         const val KEY_LAST_STATUS = "last_status"
         private const val SERVICE_CHANNEL = "guardian_mesh_service"
