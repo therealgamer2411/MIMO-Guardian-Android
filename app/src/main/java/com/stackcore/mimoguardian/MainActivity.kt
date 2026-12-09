@@ -339,10 +339,11 @@ private fun GuardianApplicationUi() {
                     onMedic = { showMedic = true },
                     onNetworkHelp = { showDemo = true },
                     onEnableBluetooth = {
-                        if (!adapterEnabled()) {
-                            enableBluetoothLauncher.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
-                        } else {
-                            context.startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+                        val missing = GuardianPermissionPolicy.missing(context, GuardianPermissionPolicy.relayPermissions())
+                        when {
+                            missing.isNotEmpty() -> permissionLauncher.launch(missing.toTypedArray())
+                            !adapterEnabled() -> enableBluetoothLauncher.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                            else -> context.startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
                         }
                     },
                     onOpenLocationSettings = {
