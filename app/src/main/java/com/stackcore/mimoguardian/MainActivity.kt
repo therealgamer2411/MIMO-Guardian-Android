@@ -77,7 +77,12 @@ private fun GuardianApplicationUi() {
     var showDemo by remember { mutableStateOf(false) }
     var showMedic by remember { mutableStateOf(false) }
     var voiceEnabled by remember { mutableStateOf(false) }
+    var voiceListening by remember { mutableStateOf(false) }
+    var voicePartial by remember { mutableStateOf("") }
+    var voiceLastActivityAt by remember { mutableLongStateOf(0L) }
     var voiceEnrolled by remember { mutableStateOf(com.stackcore.mimoguardian.voice.VoiceBiometricStore(context).hasProfile()) }
+    var fallPending by remember { mutableStateOf(false) }
+    var fallSecondsRemaining by remember { mutableIntStateOf(0) }
     var pendingVoiceAction by remember { mutableStateOf(GuardianMeshService.ACTION_ENROLL_VOICE) }
     var activeTab by remember { mutableIntStateOf(0) }
     var recentHistory by remember { mutableStateOf<List<EmergencyEntity>>(emptyList()) }
@@ -151,6 +156,14 @@ private fun GuardianApplicationUi() {
             relayEnabled = runtime.getBoolean(GuardianMeshService.KEY_MESH_ENABLED, false)
             fallEnabled = runtime.getBoolean(GuardianMeshService.KEY_FALL_ENABLED, false)
             voiceEnabled = runtime.getBoolean(GuardianMeshService.KEY_VOICE_ENABLED, false)
+            voiceListening = runtime.getBoolean(GuardianMeshService.KEY_VOICE_LISTENING, false)
+            voicePartial = runtime.getString(GuardianMeshService.KEY_VOICE_PARTIAL, "") ?: ""
+            voiceLastActivityAt = runtime.getLong(GuardianMeshService.KEY_VOICE_LAST_ACTIVITY, 0L)
+            fallPending = runtime.getBoolean(GuardianMeshService.KEY_FALL_PENDING, false)
+            val fallStartedAt = runtime.getLong(GuardianMeshService.KEY_FALL_STARTED_AT, 0L)
+            fallSecondsRemaining = if (fallPending && fallStartedAt > 0L) {
+                ((20_000L - (System.currentTimeMillis() - fallStartedAt)).coerceAtLeast(0L) / 1000L).toInt()
+            } else 0
             voiceEnrolled = com.stackcore.mimoguardian.voice.VoiceBiometricStore(context).hasProfile()
             connectedPeerCount = runtime.getInt(GuardianMeshService.KEY_PEER_COUNT, 0)
             serviceStatus = runtime.getString(GuardianMeshService.KEY_LAST_STATUS, "لم تبدأ الخدمة") ?: "لم تبدأ الخدمة"
