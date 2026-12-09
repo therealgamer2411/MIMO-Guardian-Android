@@ -12,8 +12,15 @@ import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Offline speech recognition followed by local speaker verification. Fails closed without a speaker vector/match. */
-class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Unit, private val onEnrolled: () -> Unit, private val onOwnerDistress: (String, Float) -> Unit) {
+/** Offline Arabic distress recognition followed by local owner-speaker verification. */
+class VoiceDistressEngine(
+    context: Context,
+    private val onStatus: (String) -> Unit,
+    private val onEnrolled: () -> Unit,
+    private val onOwnerDistress: (String, Float) -> Unit,
+    private val onListeningChanged: (Boolean) -> Unit = {},
+    private val onPartialSpeech: (String) -> Unit = {}
+) {
     private val store = VoiceBiometricStore(context.applicationContext)
     private var model: Model? = null
     private var speakerModel: SpeakerModel? = null
@@ -24,6 +31,7 @@ class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Un
     @Volatile private var enrollmentMode = false
     private var lastAlertAt = 0L
     private var lastEnrollmentHintAt = 0L
+    private var lastMissingSpeakerHintAt = 0L
 
     @Synchronized @Throws(IOException::class)
     fun start(speechPath: String, speakerPath: String, enroll: Boolean) {
@@ -34,93 +42,166 @@ class VoiceDistressEngine(context: Context, private val onStatus: (String) -> Un
         speakerModel = SpeakerModel(speakerPath)
         recognizer = Recognizer(model, SAMPLE_RATE, speakerModel)
         recognizer?.setWords(true)
-        if (!enroll) runCatching {
-            recognizer?.setGrammar(JSONArray(listOf(
-                "الحقوني", "الحقني", "يا ناس الحقوني", "يا جماعة الحقوني", "حد يلحقني",
-                "ساعدوني", "ساعدني", "ساعدوني بسرعة", "انقذوني", "انقذني",
-                "انا في خطر", "انا محتاج مساعدة", "استغاثة", "نجدة",
-                "اطلبوا الشرطة", "اتصلوا بالشرطة"
-            )).toString())
+
+        if (!enroll) {
+            val distressGrammar = JSONArray(listOf(
+                "الحقوني", "الحقني", "الحق", "حد يلحقني", "حد يلحق",
+                "يا ناس الحقوني", "يا جماعة الحقوني", "يا جماعه الحقوني",
+                "ساعدوني", "ساعدني", "ساعدوني بسرعة", "ساعدني بسرعة",
+                "انقذوني", "انقذني", "نجدة", "نجده", "النجدة", "النجده",
+                "استغاثة", "استغاثه", "استغيث", "انا في خطر", "أنا في خطر",
+                "انا محتاج مساعدة", "انا محتاج مساعده", "اطلبوا الشرطة",
+                "اطلبوا الشرطه", "اتصلوا بالشرطة", "اتصلوا بالشرطه",
+                "اتصلوا بالاسعاف", "اسعفوني", "اسعفني", "طوارئ", "طارئ",
+                "sos", "help", "help me", "emergency", "[unk]"
+            ))
+            runCatching { recognizer?.setGrammar(distressGrammar.toString()) }
+                .onFailure { onStatus("تعذر تحميل قاموس الاستغاثة؛ سيستخدم محرك التعرف القاموس العام.") }
         }
+
         speech = SpeechService(recognizer, SAMPLE_RATE)
         running.set(true)
-        speech?.startListening(listener)
-        onStatus(if (enroll) "تحدث الآن بجمل قصيرة؛ نحتاج أربع عينات واضحة لتسجيل صوتك" else "المراقبة الصوتية المحلية نشطة — لا يتم رفع الصوت إلى الإنترنت")
+        val started = speech?.startListening(listener) == true
+        onListeningChanged(started)
+        onStatus(
+            if (!started) "تعذر بدء الميكروفون؛ تحقق من إذن التسجيل وعدم استخدام تطبيق آخر له."
+            else if (enroll) "الميكروفون يعمل. تحدث بجمل طبيعية وواضحة لتسجيل أربع عينات من صوتك."
+            else "الميكروفون يستمع الآن محليًا لعبارات الاستغاثة؛ لا يتم رفع الصوت إلى الإنترنت."
+        )
+        if (!started) throw IOException("تعذر بدء التسجيل من الميكروفون")
     }
 
     @Synchronized fun stop() {
         running.set(false)
-        runCatching { speech?.stop() }; runCatching { speech?.shutdown() }; speech = null
-        runCatching { recognizer?.close() }; recognizer = null
-        runCatching { speakerModel?.close() }; speakerModel = null
-        runCatching { model?.close() }; model = null
+        onListeningChanged(false)
+        runCatching { speech?.stop() }
+        runCatching { speech?.shutdown() }
+        speech = null
+        runCatching { recognizer?.close() }
+        recognizer = null
+        runCatching { speakerModel?.close() }
+        speakerModel = null
+        runCatching { model?.close() }
+        model = null
     }
 
     private val listener = object : RecognitionListener {
-        override fun onPartialResult(hypothesis: String?) = Unit
-        override fun onResult(hypothesis: String?) {
+        override fun onPartialResult(hypothesis: String?) {
             if (!running.get() || hypothesis.isNullOrBlank()) return
-            val parsed = runCatching { JSONObject(hypothesis) }.getOrNull() ?: return
-            val vector = parseSpeakerVector(parsed)
-            if (enrollmentMode && vector == null) {
-                val now = System.currentTimeMillis()
-                if (now - lastEnrollmentHintAt >= 3000L) {
-                    lastEnrollmentHintAt = now
-                    onStatus("لم نلتقط عينة صوتية صالحة بعد. اقترب من الهاتف وتحدث بجملة كاملة بصوتك الطبيعي.")
-                }
-                return
-            }
-            if (vector == null) return
-            if (enrollmentMode) {
-                synchronized(enrollmentVectors) {
-                    if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
-                        enrollmentVectors.add(vector)
-                        onStatus("تم التقاط عينة ${enrollmentVectors.size}/${VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES} — واصل التحدث")
-                    }
-                    if (enrollmentVectors.size >= VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
-                        runCatching { store.save(enrollmentVectors.toList()) }
-                            .onSuccess { enrollmentMode = false; stop(); onEnrolled() }
-                            .onFailure { onStatus("فشل حفظ بصمة الصوت: ${it.message ?: "خطأ"}") }
-                    }
-                }
-                return
-            }
-            val phrase = parsed.optString("text", "").normalizeArabic()
-            if (!isDistressPhrase(phrase)) return
-            val score = store.similarity(vector) ?: return
-            if (score < OWNER_MATCH_THRESHOLD) {
-                onStatus("تم تجاهل العبارة: بصمة المتحدث لا تطابق صاحب الحساب (درجة ${"%.2f".format(Locale.US, score)})")
-                return
-            }
-            val now = System.currentTimeMillis()
-            if (now - lastAlertAt < ALERT_COOLDOWN_MS) return
-            lastAlertAt = now
-            onOwnerDistress(phrase, score)
+            val partial = runCatching { JSONObject(hypothesis).optString("partial", "") }.getOrDefault("")
+            if (partial.isNotBlank()) onPartialSpeech(partial)
         }
-        override fun onFinalResult(hypothesis: String?) = Unit
-        override fun onError(exception: Exception?) { if (running.get()) onStatus("تعطلت المراقبة الصوتية: ${exception?.message ?: "خطأ ميكروفون"}") }
-        override fun onTimeout() = Unit
+
+        override fun onResult(hypothesis: String?) {
+            handleRecognizedResult(hypothesis)
+        }
+
+        override fun onFinalResult(hypothesis: String?) {
+            handleRecognizedResult(hypothesis)
+        }
+
+        override fun onError(exception: Exception?) {
+            if (running.get()) {
+                onListeningChanged(false)
+                onStatus("توقفت المراقبة الصوتية بسبب خطأ: " + (exception?.message ?: "تعذر الوصول إلى الميكروفون"))
+            }
+        }
+
+        override fun onTimeout() {
+            // The continuous SpeechService overload used here has no timeout.
+            if (running.get()) onListeningChanged(true)
+        }
+    }
+
+    private fun handleRecognizedResult(hypothesis: String?) {
+        if (!running.get() || hypothesis.isNullOrBlank()) return
+        val parsed = runCatching { JSONObject(hypothesis) }.getOrNull() ?: return
+        val phrase = parsed.optString("text", "").normalizeArabic()
+        if (phrase.isBlank()) return
+
+        val vector = parseSpeakerVector(parsed)
+        if (enrollmentMode) {
+            if (vector == null) {
+                val now = System.currentTimeMillis()
+                if (now - lastEnrollmentHintAt >= 3_000L) {
+                    lastEnrollmentHintAt = now
+                    onStatus("لم نلتقط عينة بصمة صالحة. اقترب من الهاتف وقل جملة كاملة لمدة ثانية أو أكثر.")
+                }
+                return
+            }
+            synchronized(enrollmentVectors) {
+                if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
+                    enrollmentVectors.add(vector)
+                    onStatus("تم تسجيل العينة " + enrollmentVectors.size + "/" +
+                        VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES + " — واصل التحدث.")
+                }
+                if (enrollmentVectors.size >= VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
+                    runCatching { store.save(enrollmentVectors.toList()) }
+                        .onSuccess {
+                            enrollmentMode = false
+                            stop()
+                            onEnrolled()
+                        }
+                        .onFailure { onStatus("فشل حفظ بصمة الصوت: " + (it.message ?: "خطأ")) }
+                }
+            }
+            return
+        }
+
+        if (!isDistressPhrase(phrase)) return
+        onPartialSpeech(phrase)
+        if (vector == null) {
+            val now = System.currentTimeMillis()
+            if (now - lastMissingSpeakerHintAt >= 5_000L) {
+                lastMissingSpeakerHintAt = now
+                onStatus("تم التقاط عبارة قد تكون استغاثة، لكن المقطع لم ينتج بصمة متحدث كافية. قل العبارة بوضوح وبصوت أعلى.")
+            }
+            return
+        }
+
+        val score = store.similarity(vector) ?: run {
+            onStatus("لا توجد بصمة صوت صالحة لصاحب الحساب. أعد تسجيل بصمة الصوت.")
+            return
+        }
+        if (score < OWNER_MATCH_THRESHOLD) {
+            onStatus("تم سماع عبارة استغاثة لكن بصمة المتحدث لم تطابق صاحب الحساب؛ لم يُنشأ بلاغ.")
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if (now - lastAlertAt < ALERT_COOLDOWN_MS) return
+        lastAlertAt = now
+        onOwnerDistress(phrase, score)
     }
 
     private fun parseSpeakerVector(json: JSONObject): FloatArray? {
-        val a = json.optJSONArray("spk") ?: return null
-        if (a.length() < 64) return null
-        val vector = FloatArray(a.length()) { a.optDouble(it, Double.NaN).toFloat() }
+        val values = json.optJSONArray("spk") ?: return null
+        if (values.length() < 64) return null
+        val vector = FloatArray(values.length()) { values.optDouble(it, Double.NaN).toFloat() }
         if (vector.any { !it.isFinite() }) return null
         val energy = vector.sumOf { (it * it).toDouble() }
         return if (!energy.isFinite() || energy < 1e-10) null else vector
     }
-    private fun String.normalizeArabic() = lowercase(Locale.ROOT)
+
+    private fun String.normalizeArabic(): String = lowercase(Locale.ROOT)
         .replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
-        .replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ى", "ي").replace("ة", "ه")
-        .replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+        .replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
+        .replace("ى", "ي").replace("ة", "ه")
+        .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
+        .replace(Regex("\\s+"), " ").trim()
+
     private fun isDistressPhrase(text: String): Boolean = listOf(
-        "الحقوني", "الحقني", "ساعدوني", "ساعدني", "استغاثه", "نجده",
-        "انقذوني", "انقذني", "انا في خطر", "انا محتاج مساعده", "اطلب النجده"
+        "الحقوني", "الحقني", "الحق", "حد يلحقني", "حد يلحق",
+        "يا ناس الحقوني", "ساعدوني", "ساعدني", "انقذوني", "انقذني",
+        "نجده", "النجده", "استغاثه", "استغيث", "انا في خطر",
+        "انا محتاج مساعده", "اطلبوا الشرطه", "اتصلوا بالشرطه",
+        "اتصلوا بالاسعاف", "اسعفوني", "اسعفني", "طوارئ", "طارئ",
+        "sos", "help", "help me", "emergency"
     ).any { text.contains(it) }
 
     companion object {
         private const val SAMPLE_RATE = 16_000f
+        // Not a certified biometric threshold; requires owner-specific device testing.
         private const val OWNER_MATCH_THRESHOLD = 0.80f
         private const val ALERT_COOLDOWN_MS = 180_000L
     }
