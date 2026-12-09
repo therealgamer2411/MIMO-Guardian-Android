@@ -102,7 +102,6 @@ class AcousticEvidenceWindow(
         // AudioSet/YAMNet labels. These are candidate cues, not a complete distress taxonomy.
         val TARGET_LABELS = setOf(
             "screaming",
-            "screaming",
             "shout",
             "yell",
             "crying, sobbing",
