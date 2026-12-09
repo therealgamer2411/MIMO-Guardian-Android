@@ -74,6 +74,13 @@ private fun GuardianApplicationUi() {
     var fallEnabled by remember { mutableStateOf(false) }
     var bluetoothEnabled by remember { mutableStateOf(false) }
     var connectedPeerCount by remember { mutableIntStateOf(0) }
+    var meshConnectionsEstablished by remember { mutableLongStateOf(0L) }
+    var meshDisconnections by remember { mutableLongStateOf(0L) }
+    var meshTxAccepted by remember { mutableLongStateOf(0L) }
+    var meshTxFailed by remember { mutableLongStateOf(0L) }
+    var meshRxCount by remember { mutableLongStateOf(0L) }
+    var meshTxNoPeer by remember { mutableLongStateOf(0L) }
+    var meshLastError by remember { mutableStateOf("") }
     var serviceStatus by remember { mutableStateOf("لم تبدأ الخدمة") }
     var showContacts by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
@@ -169,6 +176,13 @@ private fun GuardianApplicationUi() {
             } else 0
             voiceEnrolled = com.stackcore.mimoguardian.voice.VoiceBiometricStore(context).hasProfile()
             connectedPeerCount = runtime.getInt(GuardianMeshService.KEY_PEER_COUNT, 0)
+            meshConnectionsEstablished = runtime.getLong(GuardianMeshService.KEY_MESH_CONNECTIONS_ESTABLISHED, 0L)
+            meshDisconnections = runtime.getLong(GuardianMeshService.KEY_MESH_DISCONNECTIONS, 0L)
+            meshTxAccepted = runtime.getLong(GuardianMeshService.KEY_MESH_TX_ACCEPTED, 0L)
+            meshTxFailed = runtime.getLong(GuardianMeshService.KEY_MESH_TX_FAILED, 0L)
+            meshRxCount = runtime.getLong(GuardianMeshService.KEY_MESH_RX_COUNT, 0L)
+            meshTxNoPeer = runtime.getLong(GuardianMeshService.KEY_MESH_TX_NO_PEER, 0L)
+            meshLastError = runtime.getString(GuardianMeshService.KEY_MESH_LAST_ERROR, "").orEmpty()
             serviceStatus = runtime.getString(GuardianMeshService.KEY_LAST_STATUS, "لم تبدأ الخدمة") ?: "لم تبدأ الخدمة"
             delay(1500)
         }
@@ -274,6 +288,13 @@ private fun GuardianApplicationUi() {
                     fallPending = fallPending,
                     fallSecondsRemaining = fallSecondsRemaining,
                     connectedPeerCount = connectedPeerCount,
+                    meshConnectionsEstablished = meshConnectionsEstablished,
+                    meshDisconnections = meshDisconnections,
+                    meshTxAccepted = meshTxAccepted,
+                    meshTxFailed = meshTxFailed,
+                    meshRxCount = meshRxCount,
+                    meshTxNoPeer = meshTxNoPeer,
+                    meshLastError = meshLastError,
                     serviceStatus = serviceStatus,
                     hasActiveIncident = hasActiveLocalIncident,
                     recentHistory = recentHistory.take(3),
@@ -373,6 +394,13 @@ private fun OnePageDashboard(
     fallPending: Boolean,
     fallSecondsRemaining: Int,
     connectedPeerCount: Int,
+    meshConnectionsEstablished: Long,
+    meshDisconnections: Long,
+    meshTxAccepted: Long,
+    meshTxFailed: Long,
+    meshRxCount: Long,
+    meshTxNoPeer: Long,
+    meshLastError: String,
     serviceStatus: String,
     hasActiveIncident: Boolean,
     recentHistory: List<EmergencyEntity>,
@@ -405,6 +433,13 @@ private fun OnePageDashboard(
             fallPending = fallPending,
             fallSecondsRemaining = fallSecondsRemaining,
             connectedPeerCount = connectedPeerCount,
+            meshConnectionsEstablished = meshConnectionsEstablished,
+            meshDisconnections = meshDisconnections,
+            meshTxAccepted = meshTxAccepted,
+            meshTxFailed = meshTxFailed,
+            meshRxCount = meshRxCount,
+            meshTxNoPeer = meshTxNoPeer,
+            meshLastError = meshLastError,
             serviceStatus = serviceStatus,
             onBack = { activeSection = null },
             onToggleFall = onToggleFall,
@@ -571,6 +606,13 @@ private fun DashboardFeatureScreen(
     fallPending: Boolean,
     fallSecondsRemaining: Int,
     connectedPeerCount: Int,
+    meshConnectionsEstablished: Long,
+    meshDisconnections: Long,
+    meshTxAccepted: Long,
+    meshTxFailed: Long,
+    meshRxCount: Long,
+    meshTxNoPeer: Long,
+    meshLastError: String,
     serviceStatus: String,
     onBack: () -> Unit,
     onToggleFall: () -> Unit,
@@ -698,6 +740,28 @@ private fun DashboardFeatureScreen(
                     }
                     DashboardSection.NETWORK -> {
                         Text("الأجهزة المتصلة حاليًا: $connectedPeerCount", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Surface(
+                            color = Mint,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Text("مؤشرات أداء الشبكة", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("اتصالات ناجحة منذ تشغيل الخدمة: $meshConnectionsEstablished", color = Ink, fontSize = 12.sp)
+                                Text("انقطاعات مسجلة: $meshDisconnections", color = Ink, fontSize = 12.sp)
+                                Text("طلبات إرسال قبلها نظام الاتصال: $meshTxAccepted", color = Ink, fontSize = 12.sp)
+                                Text("طلبات إرسال فشلت: $meshTxFailed", color = Ink, fontSize = 12.sp)
+                                Text("رسائل استُقبلت: $meshRxCount", color = Ink, fontSize = 12.sp)
+                                Text("محاولات إرسال لم تجد جهازًا متصلًا: $meshTxNoPeer", color = Ink, fontSize = 12.sp)
+                                if (meshLastError.isNotBlank()) {
+                                    Text("آخر خطأ: $meshLastError", color = Danger, fontSize = 11.sp, lineHeight = 17.sp)
+                                }
+                                Text(
+                                    "هذه عدادات تشخيصية محلية. قبول طلب الإرسال من Android لا يثبت وصول البلاغ للطرف الآخر؛ تأكيد الاستلام يُعرض منفصلًا.",
+                                    color = Muted, fontSize = 10.sp, lineHeight = 16.sp
+                                )
+                            }
+                        }
                         Button(
                             onClick = onToggleNetwork,
                             modifier = Modifier.fillMaxWidth().height(52.dp),
