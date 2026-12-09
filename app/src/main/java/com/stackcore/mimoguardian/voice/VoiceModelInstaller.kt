@@ -23,41 +23,19 @@ class VoiceModelInstaller(context: Context) {
             val moonshineDirectory = File(moonshineRoot, "stt-ar-2")
             installMoonshineFiles(moonshineDirectory, onProgress)
 
-            val speakerSpeechRoot = File(root, "vosk-speaker-ar")
-            if (findDirectory(speakerSpeechRoot) {
-                    File(it, "am/final.mdl").isFile && File(it, "conf").isDirectory
-                } == null
-            ) {
-                onProgress("تهيئة محرك بصمة المتحدث المحلي...")
-                extractBundledArchive(
-                    "voice_models/vosk-model-small-ar-tn-0.1-linto.zip",
-                    speakerSpeechRoot
-                ) { File(it, "am/final.mdl").isFile && File(it, "conf").isDirectory }
-            }
-
-            val speakerRoot = File(root, "speaker")
-            if (findDirectory(speakerRoot) {
-                    File(it, "final.ext.raw").isFile && File(it, "mfcc.conf").isFile
-                } == null
-            ) {
-                onProgress("تهيئة نموذج بصمة صاحب الهاتف...")
-                extractBundledArchive(
-                    "voice_models/vosk-model-spk-0.4.zip",
-                    speakerRoot
-                ) { File(it, "final.ext.raw").isFile && File(it, "mfcc.conf").isFile }
-            }
-
-            val speakerSpeechDirectory = findDirectory(speakerSpeechRoot) {
+            // Vosk speaker assets are optional. Arabic distress recognition uses Moonshine;
+            // biometric matching may enrich a report when legacy assets are already present.
+            val speakerSpeechDirectory = findDirectory(File(root, "vosk-speaker-ar")) {
                 File(it, "am/final.mdl").isFile && File(it, "conf").isDirectory
-            } ?: error("ملفات محرك بصمة المتحدث المضمّن غير مكتملة")
-            val speakerDirectory = findDirectory(speakerRoot) {
+            }
+            val speakerDirectory = findDirectory(File(root, "speaker")) {
                 File(it, "final.ext.raw").isFile && File(it, "mfcc.conf").isFile
-            } ?: error("ملفات نموذج بصمة المتحدث المضمّن غير مكتملة")
+            }
 
             InstalledModels(
                 moonshineModelRootPath = moonshineRoot.absolutePath,
-                speakerSpeechModelPath = speakerSpeechDirectory.absolutePath,
-                speakerModelPath = speakerDirectory.absolutePath
+                speakerSpeechModelPath = speakerSpeechDirectory?.absolutePath,
+                speakerModelPath = speakerDirectory?.absolutePath
             )
         }
 
@@ -150,7 +128,7 @@ class VoiceModelInstaller(context: Context) {
 
     data class InstalledModels(
         val moonshineModelRootPath: String,
-        val speakerSpeechModelPath: String,
-        val speakerModelPath: String
+        val speakerSpeechModelPath: String?,
+        val speakerModelPath: String?
     )
 }
