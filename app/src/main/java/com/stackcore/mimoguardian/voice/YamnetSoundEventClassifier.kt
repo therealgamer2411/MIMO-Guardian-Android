@@ -54,6 +54,7 @@ class YamnetSoundEventClassifier(context: Context) : Closeable {
         const val MODEL_ASSET_PATH = "voice_models/yamnet.tflite"
         const val SAMPLE_RATE_HZ = 16_000f
         const val WINDOW_SAMPLES = 15_600
+        const val HOP_SAMPLES = 8_000
     }
 }
 
