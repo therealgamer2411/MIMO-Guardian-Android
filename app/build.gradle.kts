@@ -181,6 +181,50 @@ val prepareBundledVoiceModels by tasks.registering {
                 }
             }
         }
+
+        // Google MediaPipe YAMNet: general acoustic-event classifier (521 AudioSet classes).
+        // It is an evidence source only; it must never dispatch an SOS by itself.
+        val yamnet = File(voiceRoot, "yamnet.tflite")
+        val yamnetSha256 = "4d8b4a53282dc83ef04e3e7dbc4fbc98082e34e44ed798e16c3a0cdd4c584faf"
+        fun sha256(file: File): String {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+        if (!yamnet.isFile || yamnet.length() != 4_126_810L || runCatching { sha256(yamnet) != yamnetSha256 }.getOrDefault(true)) {
+            yamnet.delete()
+            val partial = File(voiceRoot, "yamnet.tflite.part")
+            partial.delete()
+            val connection = (URL("https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/latest/yamnet.tflite").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 30_000
+                readTimeout = 180_000
+                instanceFollowRedirects = true
+            }
+            try {
+                connection.connect()
+                check(connection.responseCode in 200..299) { "YAMNet download failed: HTTP ${connection.responseCode}" }
+                connection.inputStream.use { input ->
+                    partial.outputStream().buffered().use { output -> input.copyTo(output) }
+                }
+                check(partial.length() == 4_126_810L && sha256(partial) == yamnetSha256) {
+                    "YAMNet model integrity check failed"
+                }
+                check(partial.renameTo(yamnet)) { "Could not finalize YAMNet model" }
+                logger.lifecycle("Bundled YAMNet audio model (${yamnet.length()} bytes)")
+            } finally {
+                connection.disconnect()
+                partial.delete()
+            }
+        } else {
+            logger.lifecycle("Using cached YAMNet audio model")
+        }
     }
 }
 tasks.named("preBuild").configure { dependsOn(prepareBundledVoiceModels) }
@@ -200,6 +244,7 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
     implementation("ai.moonshine:moonshine-voice:0.1.6")
+    implementation("com.google.mediapipe:tasks-audio:0.10.26")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
