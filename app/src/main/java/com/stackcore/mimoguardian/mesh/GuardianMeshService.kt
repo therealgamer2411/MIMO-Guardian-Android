@@ -790,7 +790,12 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
 
     override fun onDestroy() {
         stopFallWarningAlarm()
-        stopFallMonitoring()
+        // ACTION_STOP explicitly clears the pending fall state. A system-driven service
+        // recreation must retain it so the original confirmation countdown can resume.
+        sensorMonitor?.stop()
+        sensorMonitor = null
+        pendingFallJob?.cancel()
+        pendingFallJob = null
         stopVoicePipeline()
         stopIncidentLocationTracking()
         stopTransport()
