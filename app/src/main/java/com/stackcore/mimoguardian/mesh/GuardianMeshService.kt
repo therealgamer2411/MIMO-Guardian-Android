@@ -796,7 +796,11 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         sensorMonitor = null
         pendingFallJob?.cancel()
         pendingFallJob = null
-        stopVoicePipeline()
+        // Release the microphone engine without clearing the user's monitoring preference.
+        // START_STICKY recreation can then reinitialize it from the persisted enrollment.
+        voiceEngine?.stop()
+        voiceEngine = null
+        runtimePrefs().edit().putBoolean(KEY_VOICE_LISTENING, false).apply()
         stopIncidentLocationTracking()
         stopTransport()
         serviceScope.cancel()
