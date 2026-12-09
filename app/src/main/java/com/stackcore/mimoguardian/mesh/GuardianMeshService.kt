@@ -687,14 +687,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             if (!::router.isInitialized) return@launch
             if (MeshAcknowledgementCodec.isAcknowledgement(bytes)) {
                 runCatching { MeshAcknowledgementCodec.decodeAndVerify(bytes) }
-                    .onSuccess { ack ->
-                        val localOriginId = EmergencyEnvelopeAuthenticator(GuardianCrypto()).localOriginId()
-                        if (ack.targetOriginId == localOriginId) {
-                            updateServiceNotification("تم تأكيد استلام البلاغ ${ack.sosId.take(8)} — الإصدار ${ack.revision} — من جهاز قريب")
-                        } else {
-                            // Never present a receipt for another phone as confirmation of this phone's SOS.
-                            updateServiceNotification("تم تجاهل تأكيد استلام غير موجّه إلى هذا الهاتف")
-                        }
+                    .onSuccess { ack ->,                        val localOriginId = EmergencyEnvelopeAuthenticator(GuardianCrypto()).localOriginId(),                        val localIncident = guardianApp.emergencyRepository.get(ack.sosId),                        val matchesLocalIncident = ack.targetOriginId == localOriginId &&,                            localIncident?.originId == localOriginId && localIncident.revision == ack.revision,                        if (matchesLocalIncident) {,                            updateServiceNotification("استلم جهاز قريب البلاغ ${ack.sosId.take(8)} — الإصدار ${ack.revision} (تأكيد مباشر فقط)"),                        } else {,                            // Do not accept receipts for unknown, stale, or foreign incidents.,                            updateServiceNotification("تم تجاهل تأكيد لا يطابق بلاغًا محليًا"),                        },                    }
                     }
                     .onFailure { error ->
                         updateServiceNotification("تم تجاهل تأكيد غير صالح: ${error.message ?: "خطأ تحقق"}")
