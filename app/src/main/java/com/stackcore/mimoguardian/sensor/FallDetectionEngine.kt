@@ -33,7 +33,6 @@ class FallDetectionEngine(
     private var lastAccelerationAt: Long? = null
     private var lastGyroscopeAt: Long? = null
     private var angularVelocity = 0.0
-    private var gyroscopeObserved = false
     // True only when a gyro sample belongs to the current fall sequence.
     private var impactGyroscopeObserved = false
     private var cooldownUntil = 0L
@@ -59,7 +58,6 @@ class FallDetectionEngine(
         if (previous != null && elapsedMs <= previous) return
         val magnitude = sqrt(x.toDouble() * x.toDouble() + y.toDouble() * y.toDouble() + z.toDouble() * z.toDouble())
         if (!magnitude.isFinite()) return
-        gyroscopeObserved = true
         angularVelocity = magnitude
         lastGyroscopeAt = elapsedMs
         val activeImpactAt = impactAt
@@ -172,7 +170,6 @@ class FallDetectionEngine(
         lastAccelerationAt = null
         lastGyroscopeAt = null
         angularVelocity = 0.0
-        gyroscopeObserved = false
         impactGyroscopeObserved = false
         cooldownUntil = 0L
     }
