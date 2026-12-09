@@ -86,6 +86,21 @@ class FallDetectionEngineTest {
         assertTrue((candidate?.peakAngularVelocityRadPerSec ?: 0.0) >= 1.5)
     }
 
+    @Test fun outOfOrderGyroscopeSampleCannotEraseRecentRotationEvidence() {
+        val engine = FallDetectionEngine(requiredStillnessMs = 1_000)
+        sample(engine, 0.2f, 0)
+        sample(engine, 0.2f, 120)
+        engine.onGyroscope(2.0f, 0f, 0f, 200)
+        // A delayed callback from an earlier timestamp must not overwrite the newer sample.
+        engine.onGyroscope(0f, 0f, 0f, 150)
+        sample(engine, 3.2f, 240)
+        engine.onGyroscope(0f, 0f, 0f, 300)
+        sample(engine, 1.0f, 300)
+        val candidate = sample(engine, 1.0f, 1_300)
+        assertNotNull(candidate)
+        assertTrue((candidate?.peakAngularVelocityRadPerSec ?: 0.0) >= 1.5)
+    }
+
     @Test fun staleSamplesResetPartialSequence() {
         val engine = FallDetectionEngine(requiredStillnessMs = 1_000)
         sample(engine, 0.2f, 0)
