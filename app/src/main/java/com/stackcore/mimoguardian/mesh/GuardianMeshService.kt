@@ -11,6 +11,11 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.media.AudioAttributes
+import android.media.Ringtone
+import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.stackcore.mimoguardian.GuardianApplication
@@ -48,6 +53,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private val incidentPublicationLock = Any()
     private var incidentPublicationInProgress = false
     private var voiceEngine: VoiceDistressEngine? = null
+    private var fallWarningRingtone: Ringtone? = null
+    private var fallWarningVibrator: Vibrator? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -209,6 +216,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         showFallCountdown(candidate)
         pendingFallJob = serviceScope.launch {
             delay(FALL_CONFIRMATION_WINDOW_MS)
+            stopFallWarningAlarm()
             if (!isActive || !::router.isInitialized) return@launch
             incidentRestoreJob?.join()
             // Another SOS source may have fired during the fall countdown. Never create
@@ -501,29 +509,62 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             this, FALL_CANCEL_REQUEST, cancelIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = NotificationCompat.Builder(this, EMERGENCY_CHANNEL)
+        val notification = NotificationCompat.Builder(this, FALL_WARNING_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle("هل تعرضت لسقوط؟")
             .setContentText("اشتباه سقوط (${(candidate.confidence * 100).toInt()}%) — استغاثة بعد 20 ثانية إن لم تُلغِ.")
             .setStyle(NotificationCompat.BigTextStyle().bigText(
-                "حلّل MIMO نمطًا يجمع سقوطًا حرًا واصطدامًا ثم سكونًا، بدرجة اشتباه ${(candidate.confidence * 100).toInt()}%. إذا كنت بخير اضغط «أنا بخير». إذا لم يحدث تفاعل خلال 20 ثانية، سيُنشئ الهاتف استغاثة سقوط ويربطها بمشاركة الموقع ثم يمررها عبر Mesh تلقائيًا."
+                "رصد الهاتف تسلسلًا غير معتاد وقد يكون سقوطًا. يصدر الهاتف إنذارًا صوتيًا واهتزازًا قبل إرسال الاستغاثة. إذا كنت بخير اضغط «أنا بخير — إلغاء» الآن. لن تُرسل الاستغاثة إلا بعد انتهاء مهلة التأكيد."
             ))
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .addAction(0, "أنا بخير — إلغاء", cancelPendingIntent)
             .setAutoCancel(false)
             .setOngoing(true)
             .build()
         notificationManager.notify(FALL_NOTIFICATION_ID, notification)
+        startFallWarningAlarm()
+    }
+
+    private fun startFallWarningAlarm() {
+        stopFallWarningAlarm()
+        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        fallWarningRingtone = alarmUri?.let { RingtoneManager.getRingtone(applicationContext, it) }
+        fallWarningRingtone?.apply {
+            audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isLooping = true
+            play()
+        }
+        fallWarningVibrator = getSystemService(Vibrator::class.java)
+        if (fallWarningVibrator?.hasVibrator() == true) {
+            fallWarningVibrator?.vibrate(
+                VibrationEffect.createWaveform(longArrayOf(0, 650, 300, 650), 0)
+            )
+        }
+    }
+
+    private fun stopFallWarningAlarm() {
+        runCatching { fallWarningRingtone?.stop() }
+        fallWarningRingtone = null
+        runCatching { fallWarningVibrator?.cancel() }
+        fallWarningVibrator = null
     }
 
     private fun cancelPendingFallForAnotherSos() {
         pendingFallJob?.cancel()
         pendingFallJob = null
+        stopFallWarningAlarm()
         notificationManager.cancel(FALL_NOTIFICATION_ID)
     }
 
     private fun cancelPendingFall() {
         pendingFallJob?.cancel()
         pendingFallJob = null
+        stopFallWarningAlarm()
         notificationManager.cancel(FALL_NOTIFICATION_ID)
         updateServiceNotification("تم إلغاء تنبيه السقوط")
     }
@@ -600,8 +641,28 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             "Emergency relay alerts",
             NotificationManager.IMPORTANCE_HIGH
         )
+        val fallWarningChannel = NotificationChannel(
+            FALL_WARNING_CHANNEL,
+            "إنذار تأكيد السقوط",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "إنذار صوتي واهتزازي قبل إرسال استغاثة السقوط، مع إمكانية الإلغاء."
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 650, 300, 650)
+            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            setSound(
+                alarmUri,
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
         notificationManager.createNotificationChannel(serviceChannel)
         notificationManager.createNotificationChannel(emergencyChannel)
+        notificationManager.createNotificationChannel(fallWarningChannel)
     }
 
     private fun serviceNotification(text: String): Notification =
@@ -641,6 +702,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     override fun onDestroy() {
+        stopFallWarningAlarm()
+        super.onDestroy() {
         stopFallMonitoring()
         stopVoicePipeline()
         stopIncidentLocationTracking()
@@ -674,6 +737,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         const val KEY_LAST_STATUS = "last_status"
         private const val SERVICE_CHANNEL = "guardian_mesh_service"
         private const val EMERGENCY_CHANNEL = "guardian_emergency_alerts"
+        private const val FALL_WARNING_CHANNEL = "mimo_fall_warning"
         private const val SERVICE_NOTIFICATION_ID = 4101
         private const val FALL_NOTIFICATION_ID = 4102
         private const val FALL_CONFIRMATION_WINDOW_MS = 20_000L
