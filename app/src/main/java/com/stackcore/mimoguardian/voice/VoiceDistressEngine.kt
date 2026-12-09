@@ -80,6 +80,7 @@ class VoiceDistressEngine(
                         running.set(false)
                         onListeningChanged(false)
                         onStatus("توقفت المراقبة الصوتية بسبب خطأ: ${error.message ?: "تعذر الوصول إلى الميكروفون"}")
+                        runCatching { executor.execute { stop() } }
                     }
                 }
 
@@ -119,9 +120,15 @@ class VoiceDistressEngine(
         runCatching { moonshine?.stop() }
         runCatching { moonshine?.close() }
         moonshine = null
-        worker?.shutdown()
+        val executor = worker
         worker = null
-        releaseSpeakerModels()
+        if (executor != null) {
+            // Let any in-flight speaker extraction finish before releasing native Vosk handles.
+            runCatching { executor.execute { releaseSpeakerModels() } }
+            executor.shutdown()
+        } else {
+            releaseSpeakerModels()
+        }
     }
 
     private fun releaseSpeakerModels() {
