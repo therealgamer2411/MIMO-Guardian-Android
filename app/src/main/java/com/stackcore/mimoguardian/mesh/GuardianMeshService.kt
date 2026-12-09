@@ -19,6 +19,7 @@ import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.stackcore.mimoguardian.GuardianApplication
+import com.stackcore.mimoguardian.dispatch.EmergencyDispatchWorker
 import com.stackcore.mimoguardian.dispatch.EmergencyDispatchClient
 import com.stackcore.mimoguardian.dispatch.GuardianProfileStore
 import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
@@ -292,27 +293,47 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             try {
                 val now = System.currentTimeMillis()
                 val initialLocation = prepareInitialLocation()
-                // Do not route fall events through VoiceDistressEngine or biometric checks.
+                // Build the packet once. Every retry reuses the same SOS ID, making
+                // repository publication idempotent if the previous attempt committed
+                // but the caller did not observe its result.
                 val packet = EmergencyPacketFactory(
                     EmergencyEnvelopeAuthenticator(GuardianCrypto())
                 ).possibleFall(now, initialLocation)
-                val published = router.publish(packet, now)
-                clearFallPendingState()
-                if (published) {
-                    activeIncident = packet
-                    startIncidentLocationTracking()
-                    dispatchCloudReport(
-                        packet,
-                        "Sensor fusion detected free-fall (${candidate.freeFallDurationMs}ms), impact ${"%.2f".format(candidate.peakImpactG)}g, peak rotation ${"%.2f".format(candidate.peakAngularVelocityRadPerSec)}rad/s, then ${candidate.stillnessDurationMs}ms stillness. Heuristic score: ${(candidate.confidence * 100).toInt()}%. No cancellation was received."
+                var retryDelayMs = 15_000L
+                while (isActive) {
+                    val published = runCatching { router.publish(packet, System.currentTimeMillis()) }
+                        .onFailure { error ->
+                            updateServiceNotification(
+                                "تعذر حفظ استغاثة السقوط مؤقتًا: ${error.message?.take(70) ?: "خطأ غير معروف"}. ستتم إعادة المحاولة."
+                            )
+                        }
+                        .getOrDefault(false)
+
+                    if (published) {
+                        // Clear the durable countdown only after the router confirms
+                        // that this exact incident is durably accepted.
+                        clearFallPendingState()
+                        activeIncident = packet
+                        startIncidentLocationTracking()
+                        dispatchCloudReport(
+                            packet,
+                            "Sensor fusion detected free-fall (${candidate.freeFallDurationMs}ms), impact ${"%.2f".format(candidate.peakImpactG)}g, peak rotation ${"%.2f".format(candidate.peakAngularVelocityRadPerSec)}rad/s, then ${candidate.stillnessDurationMs}ms stillness. Heuristic score: ${(candidate.confidence * 100).toInt()}%. No cancellation was received."
+                        )
+                        notificationManager.cancel(FALL_NOTIFICATION_ID)
+                        updateServiceNotification("تم حفظ استغاثة السقوط — بدأ تحديث الموقع والتمرير عبر Mesh")
+                        pendingFallJob = null
+                        return@launch
+                    }
+
+                    updateServiceNotification(
+                        "لم يؤكد مخزن الاستغاثات حفظ البلاغ؛ ستتم إعادة المحاولة تلقائيًا. لم يتم حذف إنذار السقوط."
                     )
+                    delay(retryDelayMs)
+                    retryDelayMs = (retryDelayMs * 2).coerceAtMost(5 * 60_000L)
                 }
-                notificationManager.cancel(FALL_NOTIFICATION_ID)
-                updateServiceNotification(
-                    if (published) "تم إرسال استغاثة السقوط — بدأ تحديث الموقع والتمرير عبر Mesh"
-                    else "تعذر إنشاء استغاثة السقوط — تحقق من حالة الشبكة"
-                )
-                pendingFallJob = null
             } finally {
+                // If the service is stopped or the coroutine is cancelled, the
+                // persisted candidate remains available for safe service recovery.
                 releaseIncidentPublication()
             }
         }
@@ -356,6 +377,11 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                     .putString(KEY_VOICE_PARTIAL, partial.take(90))
                     .putLong(KEY_VOICE_LAST_ACTIVITY, System.currentTimeMillis())
                     .apply()
+            },
+            onAcousticEvidence = { label, score ->
+                updateServiceNotification(
+                    "تم رصد صوت متكرر يشبه ${label} (درجة النموذج ${"%.2f".format(score)}). هذه إشارة صوتية للمراجعة وليست بلاغ طوارئ تلقائيًا."
+                )
             })
         runtimePrefs().edit()
             .putBoolean(KEY_VOICE_LISTENING, false)
@@ -441,36 +467,19 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     private fun dispatchCloudReport(packet: EmergencyPacket, summary: String) {
-        serviceScope.launch {
-            val profile = GuardianProfileStore(applicationContext).read()
-            if (profile.displayName.isBlank() || profile.email.isBlank()) {
-                updateServiceNotification("الاستغاثة محفوظة عبر Mesh؛ افتح ملف الطوارئ وأدخل الاسم والبريد لتفعيل البلاغ السحابي")
-                return@launch
-            }
-            val language = resources.configuration.locales[0]?.language ?: "ar"
-            val client = EmergencyDispatchClient()
-            var lastFailure = "تعذر الاتصال بالخادم"
-            var retryDelayMs = 15_000L
-            var attempt = 0
-            while (isActive) {
-                val result = client.send(packet, profile, language, summary)
-                attempt += 1
-                if (result.accepted) {
-                    updateServiceNotification("استلم خادم الإبلاغ الطلب للإرسال الآلي — رقم البلاغ ${packet.sosId.take(8)}")
-                    return@launch
-                }
-                lastFailure = result.message
-                val status = result.httpCode
-                // Retry transient/network failures and throttling. Invalid client
-                // payloads/auth/configuration errors need user or server correction.
-                if (status != null && status in 400..499 && status != 408 && status != 429) break
-                updateServiceNotification(
-                    "تعذر الإبلاغ السحابي مؤقتًا (المحاولة $attempt): ${lastFailure.take(70)}. ستتم إعادة المحاولة تلقائيًا؛ Mesh مستمر."
-                )
-                delay(retryDelayMs)
-                retryDelayMs = (retryDelayMs * 2).coerceAtMost(5 * 60_000L)
-            }
-            updateServiceNotification("تعذر الإبلاغ السحابي: ${lastFailure.take(90)}. الاستغاثة محفوظة ومستمرة عبر Mesh")
+        // WorkManager persists the request independently of this foreground service.
+        // A process kill, service stop, reboot or temporary loss of connectivity no
+        // longer destroys the cloud-delivery retry loop.
+        runCatching {
+            EmergencyDispatchWorker.enqueue(applicationContext, packet, summary)
+        }.onSuccess {
+            updateServiceNotification(
+                "تم حفظ الاستغاثة محليًا — أُضيف البلاغ السحابي إلى قائمة الإرسال الموثوق"
+            )
+        }.onFailure { error ->
+            updateServiceNotification(
+                "تعذر جدولة الإبلاغ السحابي: ${error.message?.take(90) ?: "خطأ غير معروف"} — الاستغاثة ما زالت محفوظة عبر Mesh"
+            )
         }
     }
 

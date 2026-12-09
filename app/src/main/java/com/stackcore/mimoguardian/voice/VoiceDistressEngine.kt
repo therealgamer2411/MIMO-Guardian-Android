@@ -1,7 +1,6 @@
 package com.stackcore.mimoguardian.voice
 
 import ai.moonshine.voice.JNI
-import ai.moonshine.voice.MicTranscriber
 import ai.moonshine.voice.TranscriptLine
 import android.content.Context
 import org.json.JSONObject
@@ -26,13 +25,14 @@ class VoiceDistressEngine(
     private val onEnrolled: () -> Unit,
     private val onOwnerDistress: (String, Float) -> Unit,
     private val onListeningChanged: (Boolean) -> Unit = {},
-    private val onPartialSpeech: (String) -> Unit = {}
+    private val onPartialSpeech: (String) -> Unit = {},
+    private val onAcousticEvidence: (String, Float) -> Unit = { _, _ -> }
 ) {
     private val appContext = context.applicationContext
     private val store = VoiceBiometricStore(appContext)
     private val running = AtomicBoolean(false)
     private val enrollmentVectors = mutableListOf<FloatArray>()
-    private var moonshine: MicTranscriber? = null
+    private var sharedAudio: SharedAudioTranscriber? = null
     private var speakerSpeechModel: Model? = null
     private var speakerModel: SpeakerModel? = null
     private var worker: ExecutorService? = null
@@ -60,22 +60,29 @@ class VoiceDistressEngine(
             }
             worker = executor
 
-            val transcriber = MicTranscriber(appContext)
-                .language("ar")
-                .modelArch(JNI.MOONSHINE_MODEL_ARCH_TINY_STREAMING)
-                .modelsFrom(File(moonshineModelRootPath))
-                .onText { text ->
-                    if (running.get() && !text.isNullOrBlank()) {
-                        onPartialSpeech(text)
-                    }
-                }
-                .onLine { line ->
+            onStatus(
+                if (enroll) "يتم تحميل نموذج الصوت العربي المحلي..."
+                else "يتم تجهيز محركي الكلام وتحليل الأصوات..."
+            )
+            val pipeline = SharedAudioTranscriber(
+                context = appContext,
+                modelRootPath = moonshineModelRootPath,
+                useDistressKeyterms = !enroll,
+                enableAcousticEvents = !enroll,
+                onPartialText = { text ->
+                    if (running.get() && text.isNotBlank()) onPartialSpeech(text)
+                },
+                onCompletedLine = { line ->
                     if (running.get()) {
                         runCatching { executor.execute { handleCompletedLine(line) } }
                             .onFailure { onStatus("تعذر معالجة مقطع الصوت: ${it.message ?: "خطأ"}") }
                     }
-                }
-                .onError { error ->
+                },
+                onAcousticEvidence = { label, score ->
+                    if (running.get() && !enroll) onAcousticEvidence(label, score)
+                },
+                onStatus = onStatus,
+                onError = { error ->
                     if (running.get()) {
                         running.set(false)
                         onListeningChanged(false)
@@ -83,29 +90,23 @@ class VoiceDistressEngine(
                         runCatching { executor.execute { stop() } }
                     }
                 }
-
-            moonshine = transcriber
-            onStatus(
-                if (enroll) "يتم تحميل نموذج الصوت العربي المحلي..."
-                else "يتم تجهيز الاستماع العربي المحلي..."
             )
-            transcriber.load()
-
-            // Bias the streaming Arabic decoder towards safety phrases without constraining
-            // the vocabulary to a closed grammar. Enrollment uses ordinary speech instead.
-            if (!enroll) transcriber.setKeyterms(DISTRESS_KEYTERMS)
+            sharedAudio = pipeline
             running.set(true)
-            transcriber.start()
+            pipeline.start()
             onListeningChanged(true)
             onStatus(
-                if (enroll) "الميكروفون يعمل. قل أربع جمل مختلفة، كل جملة لمدة 4-5 ثوانٍ."
-                else "الميكروفون يستمع الآن عبر نموذج عربي محلي؛ لا يتم رفع التسجيل إلى الإنترنت."
+                when {
+                    enroll -> "الميكروفون يعمل. قل أربع جمل مختلفة، كل جملة لمدة 4-5 ثوانٍ."
+                    pipeline.acousticAvailable -> "المراقبة تعمل محليًا: فهم الكلام وتحليل الأصوات من ميكروفون واحد."
+                    else -> "المراقبة تعمل محليًا عبر فهم الكلام؛ مصنف الأصوات غير متاح حاليًا."
+                }
             )
         } catch (error: Exception) {
             running.set(false)
             onListeningChanged(false)
-            runCatching { moonshine?.close() }
-            moonshine = null
+            runCatching { sharedAudio?.stop() }
+            sharedAudio = null
             releaseSpeakerModels()
             worker?.shutdownNow()
             worker = null
@@ -117,9 +118,8 @@ class VoiceDistressEngine(
     fun stop() {
         running.set(false)
         onListeningChanged(false)
-        runCatching { moonshine?.stop() }
-        runCatching { moonshine?.close() }
-        moonshine = null
+        runCatching { sharedAudio?.stop() }
+        sharedAudio = null
         val executor = worker
         worker = null
         if (executor != null) {
