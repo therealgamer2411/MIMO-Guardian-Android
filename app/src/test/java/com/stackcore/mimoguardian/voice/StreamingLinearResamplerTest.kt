@@ -21,7 +21,7 @@ class StreamingLinearResamplerTest {
         var chunkIndex = 0
         while (offset < input.size) {
             val count = minOf(chunkSizes[chunkIndex++ % chunkSizes.size], input.size - offset)
-            chunked.addAll(chunkedResampler.process(input.copyOfRange(offset, offset + count).toList()))
+            chunkedResampler.process(input.copyOfRange(offset, offset + count)).forEach { chunked.add(it) }
             offset += count
         }
         assertEquals(oneChunk.size, chunked.size)
