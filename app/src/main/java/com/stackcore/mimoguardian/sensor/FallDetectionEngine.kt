@@ -192,7 +192,7 @@ class FallDetectionEngine(
         private const val GRAVITY_EARTH = 9.80665
         private const val GYRO_FRESHNESS_MS = 250L
         private const val MINIMUM_FALL_ROTATION_RAD_PER_SEC = 1.2
-        private const val ACCELEROMETER_ONLY_IMPACT_G = 4.5
-        private const val ACCELEROMETER_ONLY_STILLNESS_MS = 6_000L
+        private const val ACCELEROMETER_ONLY_IMPACT_G = 5.5
+        private const val ACCELEROMETER_ONLY_STILLNESS_MS = 8_000L
     }
 }
