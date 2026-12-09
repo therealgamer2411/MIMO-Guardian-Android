@@ -688,7 +688,13 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             if (MeshAcknowledgementCodec.isAcknowledgement(bytes)) {
                 runCatching { MeshAcknowledgementCodec.decodeAndVerify(bytes) }
                     .onSuccess { ack ->
-                        updateServiceNotification("تم تأكيد استلام البلاغ ${ack.sosId.take(8)} من جهاز قريب")
+                        val localOriginId = EmergencyEnvelopeAuthenticator(GuardianCrypto()).localOriginId()
+                        if (ack.targetOriginId == localOriginId) {
+                            updateServiceNotification("تم تأكيد استلام البلاغ ${ack.sosId.take(8)} — الإصدار ${ack.revision} — من جهاز قريب")
+                        } else {
+                            // Never present a receipt for another phone as confirmation of this phone's SOS.
+                            updateServiceNotification("تم تجاهل تأكيد استلام غير موجّه إلى هذا الهاتف")
+                        }
                     }
                     .onFailure { error ->
                         updateServiceNotification("تم تجاهل تأكيد غير صالح: ${error.message ?: "خطأ تحقق"}")
@@ -711,7 +717,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                         packet.sosId,
                         packet.revision,
                         System.currentTimeMillis(),
-                        GuardianCrypto()
+                        GuardianCrypto(),
+                        packet.originId
                     )
                 }.getOrNull() ?: return@launch
                 transport.sendTo(endpointId, ackBytes)
