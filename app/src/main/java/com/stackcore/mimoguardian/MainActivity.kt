@@ -255,169 +255,87 @@ private fun GuardianApplicationUi() {
                     }
                 )
             } else {
-            Scaffold(
-                containerColor = Canvas,
-                bottomBar = {
-                    NavigationBar(containerColor = White, tonalElevation = 10.dp) {
-                        val tabs = listOf("الرئيسية", "الشبكة", "الحماية", "السجل", "حسابي")
-                        val symbols = listOf("⌂", "⌁", "◇", "≡", "○")
-                        tabs.forEachIndexed { index, label ->
-                            NavigationBarItem(
-                                selected = activeTab == index,
-                                onClick = { activeTab = index },
-                                icon = { Text(symbols[index], fontSize = 21.sp, fontWeight = FontWeight.Bold) },
-                                label = { Text(label, fontSize = 10.sp, fontWeight = if (activeTab == index) FontWeight.Bold else FontWeight.Normal) },
-                                colors = NavigationBarItemDefaults.colors(selectedIconColor = Teal, selectedTextColor = Teal, indicatorColor = Mint)
-                            )
+                OnePageDashboard(
+                    profileName = profileName,
+                    relayEnabled = relayEnabled,
+                    fallEnabled = fallEnabled,
+                    bluetoothEnabled = bluetoothEnabled,
+                    locationEnabled = locationEnabled,
+                    voiceEnabled = voiceEnabled,
+                    voiceEnrolled = voiceEnrolled,
+                    voiceListening = voiceListening,
+                    voicePartial = voicePartial.takeIf {
+                        System.currentTimeMillis() - voiceLastActivityAt < 4_000L
+                    }.orEmpty(),
+                    fallPending = fallPending,
+                    fallSecondsRemaining = fallSecondsRemaining,
+                    connectedPeerCount = connectedPeerCount,
+                    serviceStatus = serviceStatus,
+                    hasActiveIncident = hasActiveLocalIncident,
+                    recentHistory = recentHistory.take(3),
+                    onManualSos = {
+                        val required = (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct().toTypedArray()
+                        val missing = GuardianPermissionPolicy.missing(context, required)
+                        if (missing.isEmpty()) {
+                            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
+                            showMedic = true
+                        } else manualSosLauncher.launch(missing.toTypedArray())
+                    },
+                    onToggleFall = {
+                        if (!fallEnabled) {
+                            val required = (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct().toTypedArray()
+                            val missing = GuardianPermissionPolicy.missing(context, required)
+                            if (missing.isEmpty()) {
+                                ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_FALL))
+                                relayEnabled = true
+                                fallEnabled = true
+                            } else fallPermissionLauncher.launch(missing)
+                        } else {
+                            context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_FALL))
+                            fallEnabled = false
                         }
-                    }
-                }
-            ) { padding ->
-                Column(
-                    Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(17.dp)
-                ) {
-                    Spacer(Modifier.height(5.dp))
-                    HeaderBlock(
-                        subtitle = when (activeTab) { 1 -> "اتصال قريب وتمرير البلاغات"; 2 -> "إعدادات الحماية الشخصية"; 3 -> "البلاغات المحفوظة على هذا الهاتف"; 4 -> "بياناتك وجهات ثقتك"; else -> "شبكة أمان شخصية وقت الحاجة" }
-                    )
-
-                    when (activeTab) {
-                        0 -> {
-                            HeroEmergencyCard(
-                                protected = relayEnabled || fallEnabled || voiceEnabled,
-                                onSos = {
-                                    val required = (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct().toTypedArray()
-                                    val missing = GuardianPermissionPolicy.missing(context, required)
-                                    if (missing.isEmpty()) {
-                                        ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
-                                        showMedic = true
-                                    } else manualSosLauncher.launch(missing.toTypedArray())
-                                }
-                            )
-                            SectionHeading("نظرة عامة", "حالة المكونات على هذا الهاتف")
-                            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                MetricCard("البلوتوث", if (bluetoothEnabled) "جاهز" else "متوقف", bluetoothEnabled, Modifier.weight(1f), "ᛒ")
-                                MetricCard("الشبكة", if (relayEnabled) "نشطة" else "متوقفة", relayEnabled, Modifier.weight(1f), "⌁")
-                                MetricCard("السقوط", if (fallEnabled) "مفعّل" else "متوقف", fallEnabled, Modifier.weight(1f), "◇")
-                            }
-                            Surface(color = White, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("حالة النظام", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
-                                        StatusPill(if (relayEnabled) "يعمل" else "في وضع الاستعداد", relayEnabled)
-                                    }
-                                    Text(serviceStatus, color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
-                                    Text("الأجهزة القريبة: $connectedPeerCount", color = Blue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                            if (hasActiveLocalIncident) {
-                                FeatureCard("بلاغ طوارئ نشط", "يوجد بلاغ صادر من هذا الهاتف ما زال نشطًا. أنهِ البلاغ بعد التأكد من انتهاء حالة الطوارئ.", "إنهاء الاستغاثة", true) {
-                                    ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_RESOLVE_INCIDENT))
-                                }
-                            }
-                            SectionHeading("مزايا الحماية", "كل مسار يعمل بصورة مستقلة")
-                            FeatureSummary("اكتشاف السقوط", "يعمل دون الحاجة إلى الكلام أو استخدام الميكروفون", fallEnabled, "إدارة الحماية") { activeTab = 2 }
-                            FeatureSummary("الاستغاثة الصوتية", if (voiceEnrolled) "بصمة صوت مسجلة على هذا الهاتف" else "سجّل بصمة صاحب الحساب أولًا", voiceEnabled, "إدارة الصوت") { activeTab = 2 }
-                            FeatureSummary("شبكة الاستغاثة", "تمرير البلاغات الموقعة عبر الأجهزة القريبة", relayEnabled, "إدارة الشبكة") { activeTab = 1 }
-                            Text("MIMO GUARDIAN", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-                            Text("هذا التطبيق أداة مساعدة ولا يحل محل خدمات الطوارئ الرسمية.", color = Muted, fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    },
+                    onToggleVoice = {
+                        if (voiceEnabled) {
+                            context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_VOICE))
+                            voiceEnabled = false
+                            voiceListening = false
+                        } else {
+                            pendingVoiceAction = if (voiceEnrolled) GuardianMeshService.ACTION_ENABLE_VOICE else GuardianMeshService.ACTION_ENROLL_VOICE
+                            if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(pendingVoiceAction))
+                            } else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
                         }
-                        1 -> {
-                            SectionHeading("شبكة MIMO القريبة", "اتصال مباشر بين الأجهزة لتمرير البلاغات")
-                            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Brush.verticalGradient(listOf(Navy, NavySoft)))) {
-                                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text("حالة الشبكة", color = Color(0xFFB7C8D8), fontSize = 12.sp)
-                                            Text(if (relayEnabled) "الشبكة قيد التشغيل" else "الشبكة غير مفعّلة", color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                        Box(Modifier.size(48.dp).clip(CircleShape).background(Color(0x3329B6A4)), contentAlignment = Alignment.Center) {
-                                            Text("⌁", color = Color(0xFF8DE0D1), fontSize = 28.sp)
-                                        }
-                                    }
-                                    Text("$connectedPeerCount جهاز قريب متصل", color = Color(0xFFD4E1EA), fontSize = 13.sp)
-                                    Text(serviceStatus, color = Color(0xFFB7C8D8), fontSize = 11.sp, lineHeight = 17.sp)
-                                }
-                            }
-                            FeatureCard("تشغيل الشبكة", "اسمح للهاتف باكتشاف الأجهزة القريبة وتمرير البلاغات الموثقة تلقائيًا.", "تشغيل الاتصال", relayEnabled) {
-                                val required = GuardianPermissionPolicy.relayPermissions()
-                                val missing = GuardianPermissionPolicy.missing(context, required)
-                                if (missing.isNotEmpty()) permissionLauncher.launch(missing.toTypedArray())
-                                else if (!bluetoothEnabled) enableBluetoothLauncher.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
-                                else {
-                                    ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_START))
-                                    relayEnabled = true
-                                }
-                            }
-                            FeatureCard("إيقاف خدمة الشبكة", "يوقف خدمة الاتصال والمراقبة المرتبطة بها على هذا الهاتف.", "إيقاف الخدمة", false) {
-                                context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_STOP))
-                                relayEnabled = false; fallEnabled = false; voiceEnabled = false
-                            }
-                            FeatureCard("البلوتوث", "يلزم تفعيله لاكتشاف الأجهزة القريبة.", if (bluetoothEnabled) "مفعّل" else "تفعيل البلوتوث", bluetoothEnabled) {
-                                if (!bluetoothEnabled) enableBluetoothLauncher.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
-                            }
-                            ActionTile("شرح التمرير متعدد القفزات", "كيف ينتقل البلاغ بين الأجهزة؟", "↗") { showDemo = true }
-                        }
-                        2 -> {
-                            SectionHeading("مركز الحماية", "فعّل المسارات التي تناسب احتياجك")
-                            FeatureCard("اكتشاف السقوط", "مسار مستقل عن الميكروفون. يحلل التسارع والدوران والسقوط الحر والاصطدام والسكون، ويمنح مهلة للإلغاء قبل إرسال البلاغ.", if (fallEnabled) "إيقاف اكتشاف السقوط" else "تفعيل اكتشاف السقوط", fallEnabled) {
-                                if (!fallEnabled) {
-                                    val required = (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct().toTypedArray()
-                                    val missing = GuardianPermissionPolicy.missing(context, required)
-                                    if (missing.isEmpty()) {
-                                        ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_FALL))
-                                        relayEnabled = true; fallEnabled = true
-                                    } else fallPermissionLauncher.launch(missing.toTypedArray())
-                                } else {
-                                    context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_FALL))
-                                    fallEnabled = false
-                                }
-                            }
-                            FeatureCard("بصمة الصوت", "تُستخدم للتحقق من استغاثة صاحب الحساب المنطوقة فقط. لا تشترط البصمة لإرسال استغاثة السقوط أو SOS اليدوي.", if (voiceEnrolled) "إعادة تسجيل بصمة الصوت" else "تسجيل بصمة صاحب الحساب", voiceEnrolled) {
-                                pendingVoiceAction = GuardianMeshService.ACTION_ENROLL_VOICE
-                                if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-                                    ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENROLL_VOICE))
-                                else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
-                            }
-                            FeatureCard("المراقبة الصوتية", "استمع لعبارات الاستغاثة المحددة بعد تسجيل بصمة صاحب الحساب.", if (voiceEnabled) "إيقاف المراقبة" else "تشغيل المراقبة", voiceEnabled) {
-                                if (!voiceEnabled && voiceEnrolled) {
-                                    pendingVoiceAction = GuardianMeshService.ACTION_ENABLE_VOICE
-                                    if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-                                        ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_VOICE))
-                                    else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
-                                } else if (voiceEnabled) {
-                                    context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_VOICE))
-                                    voiceEnabled = false
-                                }
-                            }
-                            Surface(color = Color(0xFFFFF8EC), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                                Text("مهم: اكتشاف السقوط وبصمة الصوت خوارزميات مساعدة تحتاج إلى معايرة واختبار على الهاتف. عند تعذّر الكلام، يظل مسار السقوط وزر SOS اليدوي مستقلين عن بصمة الصوت.", color = Color(0xFF80643C), fontSize = 11.sp, lineHeight = 18.sp, modifier = Modifier.padding(15.dp))
+                    },
+                    onToggleNetwork = {
+                        if (relayEnabled) {
+                            context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_STOP))
+                            relayEnabled = false
+                            fallEnabled = false
+                            voiceEnabled = false
+                            voiceListening = false
+                        } else {
+                            val missing = GuardianPermissionPolicy.missing(context, GuardianPermissionPolicy.relayPermissions())
+                            if (missing.isNotEmpty()) permissionLauncher.launch(missing)
+                            else if (!adapterEnabled()) enableBluetoothLauncher.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                            else {
+                                ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_START))
+                                relayEnabled = true
                             }
                         }
-                        3 -> {
-                            SectionHeading("سجل البلاغات", "آخر البلاغات التي استقبلها أو أنشأها هذا الهاتف")
-                            EmergencyHistoryList(recentHistory)
-                            Text("تُحفظ بيانات البلاغات محليًا وفق سياسة الاحتفاظ داخل التطبيق.", color = Muted, fontSize = 10.sp, lineHeight = 16.sp)
-                        }
-                        else -> {
-                            SectionHeading("حسابك وجهات الثقة", "إدارة البيانات المستخدمة في حالات الطوارئ")
-                            ProfilePanel(profileName, profileEmail) { showProfile = true }
-                            ActionTile("جهات الاتصال الموثوقة", "إقران ومراجعة مفاتيح الثقة وإلغاء الثقة", "›") { showContacts = true }
-                            ActionTile("ملف الطوارئ", "الاسم والبريد الإلكتروني المرتبطان بالبلاغ", "›") { showProfile = true }
-                            ActionTile("مساعد الإسعافات الأولية", "إرشادات محلية ومساعد صوتي عند توفر الإنترنت", "›") { showMedic = true }
-                            Surface(color = White, shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("الخصوصية", color = Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                    Text("تُحفظ بصمة الصوت محليًا على الجهاز. لا تُرسل التسجيلات الصوتية الخام أو قالب البصمة إلى الخادم وفق مسار التنفيذ الحالي.", color = Muted, fontSize = 11.sp, lineHeight = 18.sp)
-                                }
-                            }
-                            Text("MIMO GUARDIAN", color = Muted, fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                }
-            }
+                    },
+                    onCancelFall = {
+                        context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_CANCEL_FALL))
+                        fallPending = false
+                    },
+                    onResolveIncident = {
+                        ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_RESOLVE_INCIDENT))
+                    },
+                    onProfile = { showProfile = true },
+                    onContacts = { showContacts = true },
+                    onMedic = { showMedic = true },
+                    onNetworkHelp = { showDemo = true }
+                )
             }
         }
     }
