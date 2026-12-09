@@ -257,6 +257,7 @@ private fun GuardianApplicationUi() {
             } else {
                 OnePageDashboard(
                     profileName = profileName,
+                    profileEmail = profileEmail,
                     relayEnabled = relayEnabled,
                     fallEnabled = fallEnabled,
                     bluetoothEnabled = bluetoothEnabled,
@@ -344,6 +345,7 @@ private fun GuardianApplicationUi() {
 @Composable
 private fun OnePageDashboard(
     profileName: String,
+    profileEmail: String,
     relayEnabled: Boolean,
     fallEnabled: Boolean,
     bluetoothEnabled: Boolean,
@@ -696,7 +698,7 @@ private fun OnePageDashboard(
         EmergencyHistoryList(recentHistory)
 
         SectionHeading("حسابك والمساعدة", "إدارة هذه العناصر من نفس الصفحة")
-        ProfilePanel(profileName, "", onProfile)
+        ProfilePanel(profileName, profileEmail, onProfile)
         ActionTile(
             "جهات الاتصال الموثوقة",
             "إضافة ومراجعة الأشخاص الذين يمكنهم تلقي البلاغات",
