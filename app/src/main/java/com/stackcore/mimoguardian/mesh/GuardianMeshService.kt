@@ -86,6 +86,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 if (runtimePrefs().getBoolean(KEY_FALL_ENABLED, false)) {
                     startFallMonitoring()
                 }
+                if (runtimePrefs().getBoolean(KEY_VOICE_ENABLED, false) &&
+                    runtimePrefs().getBoolean(KEY_VOICE_ENROLLED, false)) {
+                    startVoicePipeline(false)
+                }
             }
         }
         return START_STICKY
@@ -258,19 +262,36 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             onStatus = { updateServiceNotification(it) },
             onEnrolled = {
                 runtimePrefs().edit().putBoolean(KEY_VOICE_ENROLLED, true).putBoolean(KEY_VOICE_ENABLED, false).apply()
-                updateServiceNotification("اكتمل تسجيل بصمة صوت صاحب الحساب وتخزينها مشفرة على الهاتف. شغّل المراقبة عند الاستعداد.")
+                updateServiceNotification("اكتمل تسجيل بصمة صوت صاحب الحساب. تبدأ المراقبة الصوتية الآن.")
+                startVoicePipeline(false)
             },
             onOwnerDistress = { phrase, score ->
                 updateServiceNotification("تم التحقق من بصمة صاحب الحساب وعبارة الاستغاثة — جارٍ إنشاء البلاغ")
                 publishVoiceDistress(phrase, score)
+            },
+            onListeningChanged = { listening ->
+                runtimePrefs().edit().putBoolean(KEY_VOICE_LISTENING, listening).apply()
+            },
+            onPartialSpeech = { partial ->
+                runtimePrefs().edit()
+                    .putString(KEY_VOICE_PARTIAL, partial.take(90))
+                    .putLong(KEY_VOICE_LAST_ACTIVITY, System.currentTimeMillis())
+                    .apply()
             })
+        runtimePrefs().edit()
+            .putBoolean(KEY_VOICE_LISTENING, false)
+            .putString(KEY_VOICE_PARTIAL, "")
+            .apply()
         serviceScope.launch {
             try {
                 val models = VoiceModelInstaller(applicationContext).ensureInstalled { updateServiceNotification(it) }
                 voiceEngine?.start(models.speechModelPath, models.speakerModelPath, enroll)
                 runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, !enroll).apply()
             } catch (error: Exception) {
-                runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, false).apply()
+                runtimePrefs().edit()
+                    .putBoolean(KEY_VOICE_ENABLED, false)
+                    .putBoolean(KEY_VOICE_LISTENING, false)
+                    .apply()
                 updateServiceNotification("تعذر تجهيز الصوت المحلي: ${error.message ?: "خطأ غير معروف"}")
             }
         }
@@ -279,7 +300,11 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private fun stopVoicePipeline() {
         voiceEngine?.stop()
         voiceEngine = null
-        runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, false).apply()
+        runtimePrefs().edit()
+            .putBoolean(KEY_VOICE_ENABLED, false)
+            .putBoolean(KEY_VOICE_LISTENING, false)
+            .putString(KEY_VOICE_PARTIAL, "")
+            .apply()
         updateServiceNotification("تم إيقاف المراقبة الصوتية")
     }
 
@@ -642,6 +667,9 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         const val KEY_FALL_ENABLED = "fall_enabled"
         const val KEY_VOICE_ENABLED = "voice_enabled"
         const val KEY_VOICE_ENROLLED = "voice_enrolled"
+        const val KEY_VOICE_LISTENING = "voice_listening"
+        const val KEY_VOICE_PARTIAL = "voice_partial"
+        const val KEY_VOICE_LAST_ACTIVITY = "voice_last_activity"
         const val KEY_PEER_COUNT = "peer_count"
         const val KEY_LAST_STATUS = "last_status"
         private const val SERVICE_CHANNEL = "guardian_mesh_service"
