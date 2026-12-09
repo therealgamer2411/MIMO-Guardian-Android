@@ -4,6 +4,8 @@ import android.content.Context
 import com.google.mediapipe.tasks.audio.audioclassifier.AudioClassifier
 import com.google.mediapipe.tasks.components.containers.AudioData
 import com.google.mediapipe.tasks.components.containers.AudioData.AudioDataFormat
+import com.google.mediapipe.tasks.audio.core.RunningMode
+import com.google.mediapipe.tasks.core.BaseOptions
 import java.io.Closeable
 
 /**
@@ -14,9 +16,14 @@ import java.io.Closeable
  * create or dispatch an emergency alert without independent confirmation.
  */
 class YamnetSoundEventClassifier(context: Context) : Closeable {
-    private val classifier = AudioClassifier.createFromFile(
+    private val classifier = AudioClassifier.createFromOptions(
         context.applicationContext,
-        MODEL_ASSET_PATH
+        AudioClassifier.AudioClassifierOptions.builder()
+            .setBaseOptions(BaseOptions.builder().setModelAssetPath(MODEL_ASSET_PATH).build())
+            .setRunningMode(RunningMode.AUDIO_CLIPS)
+            // Keep all classes so scream/cry labels are not hidden by a top-5 cutoff.
+            .setMaxResults(521)
+            .build()
     )
     private val format = AudioDataFormat.builder()
         .setNumOfChannels(1)
