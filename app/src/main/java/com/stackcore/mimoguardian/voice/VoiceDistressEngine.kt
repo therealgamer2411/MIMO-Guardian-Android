@@ -91,10 +91,10 @@ class VoiceDistressEngine(
             transcriber.load()
 
             // Bias the streaming Arabic decoder towards safety phrases without constraining
-            // the vocabulary to a closed grammar.
-            transcriber.setKeyterms(DISTRESS_KEYTERMS)
-            transcriber.start()
+            // the vocabulary to a closed grammar. Enrollment uses ordinary speech instead.
+            if (!enroll) transcriber.setKeyterms(DISTRESS_KEYTERMS)
             running.set(true)
+            transcriber.start()
             onListeningChanged(true)
             onStatus(
                 if (enroll) "الميكروفون يعمل. قل أربع جمل مختلفة، كل جملة لمدة 4-5 ثوانٍ."
@@ -137,7 +137,11 @@ class VoiceDistressEngine(
         val audio = line.audioData
         if (audio == null || audio.isEmpty()) return
 
-        val vector = extractSpeakerVector(audio)
+        val vector = extractSpeakerVector(
+            audio,
+            if (enrollmentMode) MIN_ENROLLMENT_SPEAKER_FRAMES else MIN_DISTRESS_SPEAKER_FRAMES,
+            if (enrollmentMode) MIN_ENROLLMENT_AUDIO_SAMPLES else MIN_DISTRESS_AUDIO_SAMPLES
+        )
         if (!running.get()) return
 
         if (enrollmentMode) {
@@ -191,8 +195,12 @@ class VoiceDistressEngine(
         onOwnerDistress(text, score)
     }
 
-    private fun extractSpeakerVector(audio: FloatArray): FloatArray? {
-        if (audio.size < MIN_AUDIO_SAMPLES) return null
+    private fun extractSpeakerVector(
+        audio: FloatArray,
+        minimumFrames: Int,
+        minimumAudioSamples: Int
+    ): FloatArray? {
+        if (audio.size < minimumAudioSamples) return null
         val speechModel = speakerSpeechModel ?: return null
         val speaker = speakerModel ?: return null
         val recognizer = runCatching { Recognizer(speechModel, SAMPLE_RATE, speaker) }.getOrNull() ?: return null
@@ -201,7 +209,7 @@ class VoiceDistressEngine(
             val finalJson = recognizer.getFinalResult()
             val result = JSONObject(finalJson)
             val frameCount = result.optInt("spk_frames", 0)
-            if (frameCount < MIN_DISTRESS_SPEAKER_FRAMES) return null
+            if (frameCount < minimumFrames) return null
             val values = result.optJSONArray("spk") ?: return null
             if (values.length() < MIN_VECTOR_SIZE) return null
             val vector = FloatArray(values.length()) {
@@ -244,10 +252,12 @@ class VoiceDistressEngine(
 
     companion object {
         private const val SAMPLE_RATE = 16_000f
-        private const val MIN_AUDIO_SAMPLES = 8_000
+        private const val MIN_DISTRESS_AUDIO_SAMPLES = 8_000
+        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 64_000
         private const val MIN_VECTOR_SIZE = 64
         private const val MIN_VECTOR_ENERGY = 1e-10
         private const val MIN_DISTRESS_SPEAKER_FRAMES = 50
+        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 350
         // This cosine threshold is provisional and must be calibrated on this app's field data.
         private const val OWNER_MATCH_THRESHOLD = 0.55f
         private const val ALERT_COOLDOWN_MS = 180_000L
