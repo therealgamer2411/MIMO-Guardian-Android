@@ -306,7 +306,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         serviceScope.launch {
             try {
                 val models = VoiceModelInstaller(applicationContext).ensureInstalled { updateServiceNotification(it) }
-                voiceEngine?.start(models.speechModelPath, models.speakerModelPath, enroll)
+                voiceEngine?.start(models.moonshineModelRootPath, models.speakerSpeechModelPath, models.speakerModelPath, enroll)
                 runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, !enroll).apply()
             } catch (error: Exception) {
                 runtimePrefs().edit()
