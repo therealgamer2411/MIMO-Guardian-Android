@@ -48,11 +48,12 @@ class VoiceDistressEngine(
                 "الحقوني", "الحقني", "الحق", "حد يلحقني", "حد يلحق",
                 "يا ناس الحقوني", "يا جماعة الحقوني", "يا جماعه الحقوني",
                 "ساعدوني", "ساعدني", "ساعدوني بسرعة", "ساعدني بسرعة",
-                "انقذوني", "انقذني", "نجدة", "نجده", "النجدة", "النجده",
-                "استغاثة", "استغاثه", "استغيث", "انا في خطر", "أنا في خطر",
+                "محتاج مساعدة", "محتاج مساعده", "مش قادر", "مش قادر اتحرك",
+                "انقذ", "انقذوني", "انقذني", "نجدة", "نجده", "النجدة", "النجده",
+                "استغاثة", "استغاثه", "استغيث", "انا في خطر", "أنا في خطر", "انا بخطر",
                 "انا محتاج مساعدة", "انا محتاج مساعده", "اطلبوا الشرطة",
                 "اطلبوا الشرطه", "اتصلوا بالشرطة", "اتصلوا بالشرطه",
-                "اتصلوا بالاسعاف", "اسعفوني", "اسعفني", "طوارئ", "طارئ",
+                "اتصلوا بالاسعاف", "الاسعاف", "اسعفوني", "اسعفني", "طوارئ", "طارئ",
                 "sos", "help", "help me", "emergency", "[unk]"
             ))
             runCatching { recognizer?.setGrammar(distressGrammar.toString()) }
@@ -134,7 +135,7 @@ class VoiceDistressEngine(
                 if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
                     enrollmentVectors.add(vector)
                     onStatus("تم تسجيل العينة " + enrollmentVectors.size + "/" +
-                        VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES + " — خذ نفسًا ثم قل جملة جديدة لمدة 3-4 ثوانٍ.")
+                        VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES + " — خذ نفسًا ثم قل جملة جديدة لمدة 4-5 ثوانٍ.")
                 }
                 if (enrollmentVectors.size >= VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
                     runCatching { store.save(enrollmentVectors.toList()) }
