@@ -14,15 +14,15 @@ import kotlin.math.sqrt
  */
 class FallDetectionEngine(
     private val freeFallThresholdG: Double = 0.55,
-    private val impactThresholdG: Double = 2.6,
-    private val minimumFreeFallMs: Long = 80,
+    private val impactThresholdG: Double = 3.0,
+    private val minimumFreeFallMs: Long = 120,
     private val maximumFreeFallMs: Long = 1_200,
     private val stillnessDeviationG: Double = 0.22,
     private val maximumStillnessAngularVelocity: Double = 0.65,
-    private val requiredStillnessMs: Long = 3_000,
-    private val postImpactTimeoutMs: Long = 20_000,
-    private val cooldownMs: Long = 30_000,
-    private val minimumConfidence: Double = 0.72
+    private val requiredStillnessMs: Long = 4_500,
+    private val postImpactTimeoutMs: Long = 30_000,
+    private val cooldownMs: Long = 45_000,
+    private val minimumConfidence: Double = 0.78
 ) {
     private var freeFallStartedAt: Long? = null
     private var impactAt: Long? = null
@@ -33,6 +33,7 @@ class FallDetectionEngine(
     private var lastAccelerationAt: Long? = null
     private var lastGyroscopeAt: Long? = null
     private var angularVelocity = 0.0
+    private var gyroscopeObserved = false
     private var cooldownUntil = 0L
 
     init {
@@ -50,6 +51,7 @@ class FallDetectionEngine(
     /** Gyroscope magnitude in rad/s. A stale gyro sample is ignored by the fusion stage. */
     fun onGyroscope(x: Float, y: Float, z: Float, elapsedMs: Long) {
         require(elapsedMs >= 0)
+        gyroscopeObserved = true
         angularVelocity = sqrt(x.toDouble() * x.toDouble() + y.toDouble() * y.toDouble() + z.toDouble() * z.toDouble())
         lastGyroscopeAt = elapsedMs
         if (impactAt != null) peakAngularVelocity = maxOf(peakAngularVelocity, angularVelocity)
@@ -115,9 +117,22 @@ class FallDetectionEngine(
         if (accelerationLooksStill && rotationLooksStill) {
             if (stillnessStartedAt == null) stillnessStartedAt = elapsedMs
             val stillFor = elapsedMs - (stillnessStartedAt ?: elapsedMs)
-            if (stillFor >= requiredStillnessMs) {
-                val confidence = calculateConfidence()
-                val candidate = if (confidence >= minimumConfidence) {
+            // Without a gyroscope, wait for the longer accelerometer-only evidence window
+            // instead of discarding the candidate at the normal gyro confirmation time.
+            val confirmationStillnessMs = if (gyroscopeObserved) {
+                requiredStillnessMs
+            } else {
+                maxOf(requiredStillnessMs, ACCELEROMETER_ONLY_STILLNESS_MS)
+            }
+            if (stillFor >= confirmationStillnessMs) {
+                val rotationEvidence = if (gyroscopeObserved) {
+                    peakAngularVelocity >= MINIMUM_FALL_ROTATION_RAD_PER_SEC
+                } else {
+                    // Devices without a gyroscope require a much stronger impact and longer immobility.
+                    peakImpactG >= ACCELEROMETER_ONLY_IMPACT_G && stillFor >= ACCELEROMETER_ONLY_STILLNESS_MS
+                }
+                val confidence = calculateConfidence(stillFor)
+                val candidate = if (rotationEvidence && confidence >= minimumConfidence) {
                     PossibleFallCandidate(
                         impactAtElapsedMs = activeImpactAt,
                         detectedAtElapsedMs = elapsedMs,
@@ -144,22 +159,31 @@ class FallDetectionEngine(
         lastAccelerationAt = null
         lastGyroscopeAt = null
         angularVelocity = 0.0
+        gyroscopeObserved = false
         cooldownUntil = 0L
     }
 
-    private fun calculateConfidence(): Double {
-        val freeFallScore = 0.25
-        val impactScore = 0.25 + min(0.15, ((peakImpactG - impactThresholdG) / 5.0).coerceAtLeast(0.0))
-        // Rotation is captured at impact and during the post-impact window.
-        // Do not discard valid impact-time evidence merely because the gyro sample
-        // is no longer "fresh" several seconds later when stillness is confirmed.
-        val rotationScore = when {
-            peakAngularVelocity >= 1.5 -> 0.20
-            peakAngularVelocity >= 0.65 -> 0.12
-            else -> 0.05
+    private fun calculateConfidence(stillnessMs: Long): Double {
+        val freeFallScore = if (impactFreeFallDuration >= 160L) 0.24 else 0.16
+        val impactScore = when {
+            peakImpactG >= 4.5 -> 0.28
+            peakImpactG >= 3.5 -> 0.24
+            peakImpactG >= impactThresholdG -> 0.18
+            else -> 0.0
         }
-        val stillnessScore = 0.25
-        return (freeFallScore + impactScore + rotationScore + stillnessScore).coerceIn(0.0, 1.0)
+        val rotationScore = when {
+            peakAngularVelocity >= 2.0 -> 0.30
+            peakAngularVelocity >= 1.3 -> 0.24
+            peakAngularVelocity >= MINIMUM_FALL_ROTATION_RAD_PER_SEC -> 0.18
+            else -> 0.0
+        }
+        val stillnessScore = 0.10 + 0.14 * min(1.0, stillnessMs / 4_500.0)
+        val accelerometerOnlyBonus = if (
+            !gyroscopeObserved && peakImpactG >= ACCELEROMETER_ONLY_IMPACT_G &&
+            stillnessMs >= ACCELEROMETER_ONLY_STILLNESS_MS
+        ) 0.15 else 0.0
+        return (freeFallScore + impactScore + rotationScore + stillnessScore + accelerometerOnlyBonus)
+            .coerceIn(0.0, 1.0)
     }
 
     private fun resetTransientState() {
@@ -174,5 +198,8 @@ class FallDetectionEngine(
     companion object {
         private const val GRAVITY_EARTH = 9.80665
         private const val GYRO_FRESHNESS_MS = 250L
+        private const val MINIMUM_FALL_ROTATION_RAD_PER_SEC = 1.2
+        private const val ACCELEROMETER_ONLY_IMPACT_G = 5.5
+        private const val ACCELEROMETER_ONLY_STILLNESS_MS = 8_000L
     }
 }

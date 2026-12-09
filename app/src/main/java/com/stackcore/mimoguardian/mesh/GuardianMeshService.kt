@@ -11,6 +11,11 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.media.AudioAttributes
+import android.media.Ringtone
+import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.stackcore.mimoguardian.GuardianApplication
@@ -18,9 +23,12 @@ import com.stackcore.mimoguardian.dispatch.EmergencyDispatchClient
 import com.stackcore.mimoguardian.dispatch.GuardianProfileStore
 import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
 import com.stackcore.mimoguardian.security.GuardianCrypto
+import com.stackcore.mimoguardian.sensor.FallCountdownRecovery
 import com.stackcore.mimoguardian.sensor.GuardianSensorMonitor
 import com.stackcore.mimoguardian.sensor.PossibleFallCandidate
 import com.stackcore.mimoguardian.platform.GuardianLocationTracker
+import com.stackcore.mimoguardian.voice.VoiceDistressEngine
+import com.stackcore.mimoguardian.voice.VoiceModelInstaller
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,9 +47,15 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private var sensorMonitor: GuardianSensorMonitor? = null
     private var pendingFallJob: Job? = null
     private var relayRetryJob: Job? = null
+    private var incidentRestoreJob: Job? = null
     private var locationTracker: GuardianLocationTracker? = null
     private var locationTrackingStarted = false
-    private var activeIncident: EmergencyPacket? = null
+    @Volatile private var activeIncident: EmergencyPacket? = null
+    private val incidentPublicationLock = Any()
+    private var incidentPublicationInProgress = false
+    private var voiceEngine: VoiceDistressEngine? = null
+    private var fallWarningRingtone: Ringtone? = null
+    private var fallWarningVibrator: Vibrator? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -53,8 +67,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopFallMonitoring()
+                stopVoicePipeline()
                 stopIncidentLocationTracking()
                 stopTransport()
+                runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, false).putBoolean(KEY_FALL_ENABLED, false).putInt(KEY_PEER_COUNT, 0).apply()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -63,17 +79,36 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             ACTION_MANUAL_SOS -> publishManualSos()
             ACTION_RESOLVE_INCIDENT -> resolveActiveIncident()
             ACTION_DISABLE_FALL -> stopFallMonitoring()
+            ACTION_ENROLL_VOICE -> startVoicePipeline(true)
+            ACTION_ENABLE_VOICE -> startVoicePipeline(false)
+            ACTION_DISABLE_VOICE -> stopVoicePipeline()
             ACTION_ENABLE_FALL -> {
                 startRelay()
                 startFallMonitoring()
             }
-            ACTION_START, null -> startRelay()
+            ACTION_START, null -> {
+                startRelay()
+                // Android may recreate a START_STICKY service with a null Intent.
+                // Restore the user's previously enabled fall monitor after the
+                // foreground service has been promoted again.
+                if (runtimePrefs().getBoolean(KEY_FALL_ENABLED, false)) {
+                    startFallMonitoring()
+                }
+                if (runtimePrefs().getBoolean(KEY_VOICE_ENABLED, false) &&
+                    runtimePrefs().getBoolean(KEY_VOICE_ENROLLED, false)) {
+                    startVoicePipeline(false)
+                }
+            }
         }
         return START_STICKY
     }
 
     private fun startRelay() {
-        if (::transport.isInitialized) return
+        if (::transport.isInitialized) {
+            transport.start()
+            restorePendingFallCountdown()
+            return
+        }
         val notification = serviceNotification("شبكة الاستغاثة قيد التشغيل")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -101,6 +136,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             "MIMO Guardian",
             this
         )
+        runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, true).apply()
         transport.start()
 
         // Durable store-and-forward retry: disconnected or temporarily unavailable peers
@@ -109,6 +145,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         relayRetryJob = serviceScope.launch {
             while (isActive) {
                 delay(RELAY_RETRY_INTERVAL_MS)
+                if (::transport.isInitialized) {
+                    transport.start()
+                    runtimePrefs().edit().putInt(KEY_PEER_COUNT, transport.connectedPeerCount()).apply()
+                }
                 if (::router.isInitialized) {
                     router.replayPending(System.currentTimeMillis())
                 }
@@ -116,7 +156,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         }
 
         // Restore an unexpired incident created by this phone after process recreation.
-        serviceScope.launch {
+        incidentRestoreJob?.cancel()
+        incidentRestoreJob = serviceScope.launch {
             val restored = repository.activeForOrigin(
                 authenticator.localOriginId(),
                 System.currentTimeMillis()
@@ -125,8 +166,15 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 activeIncident = restored
                 startIncidentLocationTracking()
                 updateServiceNotification("تم استعادة استغاثة نشطة — جارٍ استمرار التحديث والتمرير")
+                // The local Room record survives process death. Resume cloud dispatch
+                // for this incident after the service has been recreated.
+                dispatchCloudReport(
+                    restored,
+                    "Recovered active ${restored.kind.name.lowercase()} incident after service restart. SOS ID: ${restored.sosId}. Mesh relay remains enabled."
+                )
             }
         }
+        restorePendingFallCountdown()
     }
 
     private fun startFallMonitoring() {
@@ -137,7 +185,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             onUnavailable = { updateServiceNotification("هذا الهاتف لا يوفر مستشعر تسارع مناسبًا") },
             onStatus = { status -> updateServiceNotification(status) }
         ).also { monitor ->
-            if (monitor.start()) updateServiceNotification("محرك تحليل المستشعرات يعمل محليًا")
+            if (monitor.start()) { runtimePrefs().edit().putBoolean(KEY_FALL_ENABLED, true).apply(); updateServiceNotification("محرك تحليل المستشعرات يعمل محليًا") }
             else sensorMonitor = null
         }
     }
@@ -145,41 +193,236 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private fun stopFallMonitoring() {
         sensorMonitor?.stop()
         sensorMonitor = null
+        runtimePrefs().edit().putBoolean(KEY_FALL_ENABLED, false).apply()
         cancelPendingFall()
     }
 
+    /** Atomically prevent simultaneous fall, voice, and manual triggers from creating duplicate incidents. */
+    private fun reserveIncidentPublication(): Boolean = synchronized(incidentPublicationLock) {
+        if (incidentPublicationInProgress || activeIncident?.status == EmergencyStatus.ACTIVE) {
+            false
+        } else {
+            incidentPublicationInProgress = true
+            true
+        }
+    }
+
+    private fun releaseIncidentPublication() {
+        synchronized(incidentPublicationLock) {
+            incidentPublicationInProgress = false
+        }
+    }
+
+    /** Fall is an independent emergency trigger: no microphone, speech, or owner voiceprint is required. */
     private fun onPossibleFall(candidate: PossibleFallCandidate) {
         if (pendingFallJob?.isActive == true || activeIncident?.status == EmergencyStatus.ACTIVE) return
-        showFallCountdown(candidate)
+        val startedAt = System.currentTimeMillis()
+        persistPendingFallCandidate(candidate, startedAt)
+        scheduleFallPublication(candidate, startedAt)
+    }
+
+    /**
+     * Recover a pending confirmation after Android recreates the foreground service.
+     * The persisted wall-clock timestamp keeps the original cancellation window rather
+     * than silently restarting a fresh 20-second countdown.
+     */
+    private fun restorePendingFallCountdown() {
+        if (pendingFallJob?.isActive == true) return
+        val prefs = runtimePrefs()
+        if (!prefs.getBoolean(KEY_FALL_PENDING, false)) return
+
+        val startedAt = prefs.getLong(KEY_FALL_STARTED_AT, 0L)
+        val remaining = FallCountdownRecovery.remainingMillis(startedAt, System.currentTimeMillis())
+        if (remaining == null) {
+            stopFallWarningAlarm()
+            clearFallPendingState()
+            notificationManager.cancel(FALL_NOTIFICATION_ID)
+            updateServiceNotification("تم تنظيف إنذار سقوط قديم غير مكتمل؛ لم يتم إرسال بلاغ قديم بعد انتهاء فترة الاستعادة.")
+            return
+        }
+
+        val candidate = PossibleFallCandidate(
+            impactAtElapsedMs = prefs.getLong(KEY_FALL_IMPACT_ELAPSED, 0L),
+            detectedAtElapsedMs = prefs.getLong(KEY_FALL_DETECTED_ELAPSED, 0L),
+            confidence = prefs.getFloat(KEY_FALL_CONFIDENCE, 0.78f).toDouble().coerceIn(0.0, 1.0),
+            peakImpactG = prefs.getFloat(KEY_FALL_PEAK_IMPACT_G, 3.0f).toDouble().coerceAtLeast(0.0),
+            peakAngularVelocityRadPerSec = prefs.getFloat(KEY_FALL_PEAK_ROTATION, 0f).toDouble().coerceAtLeast(0.0),
+            freeFallDurationMs = prefs.getLong(KEY_FALL_FREEFALL_MS, 0L).coerceAtLeast(0L),
+            stillnessDurationMs = prefs.getLong(KEY_FALL_STILLNESS_MS, 0L).coerceAtLeast(0L)
+        )
+        updateServiceNotification("تمت استعادة عدّاد سقوط لم يكتمل بعد إعادة تشغيل خدمة الحماية.")
+        scheduleFallPublication(candidate, startedAt)
+    }
+
+    private fun persistPendingFallCandidate(candidate: PossibleFallCandidate, startedAt: Long) {
+        runtimePrefs().edit()
+            .putBoolean(KEY_FALL_PENDING, true)
+            .putLong(KEY_FALL_STARTED_AT, startedAt)
+            .putLong(KEY_FALL_IMPACT_ELAPSED, candidate.impactAtElapsedMs)
+            .putLong(KEY_FALL_DETECTED_ELAPSED, candidate.detectedAtElapsedMs)
+            .putFloat(KEY_FALL_CONFIDENCE, candidate.confidence.toFloat())
+            .putFloat(KEY_FALL_PEAK_IMPACT_G, candidate.peakImpactG.toFloat())
+            .putFloat(KEY_FALL_PEAK_ROTATION, candidate.peakAngularVelocityRadPerSec.toFloat())
+            .putLong(KEY_FALL_FREEFALL_MS, candidate.freeFallDurationMs)
+            .putLong(KEY_FALL_STILLNESS_MS, candidate.stillnessDurationMs)
+            .apply()
+    }
+
+    private fun scheduleFallPublication(candidate: PossibleFallCandidate, startedAt: Long) {
+        if (pendingFallJob?.isActive == true) return
+        val remaining = FallCountdownRecovery.remainingMillis(startedAt, System.currentTimeMillis())
+            ?: return
+        showFallCountdown(candidate, remaining)
         pendingFallJob = serviceScope.launch {
-            delay(FALL_CONFIRMATION_WINDOW_MS)
+            if (remaining > 0L) delay(remaining)
+            stopFallWarningAlarm()
+            // Keep the persisted candidate until the incident is durably published. If the
+            // process dies during publication, service recovery can safely resume the due alert.
             if (!isActive || !::router.isInitialized) return@launch
+            incidentRestoreJob?.join()
+            // Another SOS source may have fired during the fall countdown. Never create
+            // a second incident for the same emergency window.
+            if (!reserveIncidentPublication()) {
+                clearFallPendingState()
+                notificationManager.cancel(FALL_NOTIFICATION_ID)
+                pendingFallJob = null
+                updateServiceNotification("تم منع إنشاء بلاغ مكرر لوجود استغاثة أخرى نشطة أو قيد الإنشاء")
+                return@launch
+            }
+            try {
+                val now = System.currentTimeMillis()
+                val initialLocation = prepareInitialLocation()
+                // Do not route fall events through VoiceDistressEngine or biometric checks.
+                val packet = EmergencyPacketFactory(
+                    EmergencyEnvelopeAuthenticator(GuardianCrypto())
+                ).possibleFall(now, initialLocation)
+                val published = router.publish(packet, now)
+                clearFallPendingState()
+                if (published) {
+                    activeIncident = packet
+                    startIncidentLocationTracking()
+                    dispatchCloudReport(
+                        packet,
+                        "Sensor fusion detected free-fall (${candidate.freeFallDurationMs}ms), impact ${"%.2f".format(candidate.peakImpactG)}g, peak rotation ${"%.2f".format(candidate.peakAngularVelocityRadPerSec)}rad/s, then ${candidate.stillnessDurationMs}ms stillness. Heuristic score: ${(candidate.confidence * 100).toInt()}%. No cancellation was received."
+                    )
+                }
+                notificationManager.cancel(FALL_NOTIFICATION_ID)
+                updateServiceNotification(
+                    if (published) "تم إرسال استغاثة السقوط — بدأ تحديث الموقع والتمرير عبر Mesh"
+                    else "تعذر إنشاء استغاثة السقوط — تحقق من حالة الشبكة"
+                )
+                pendingFallJob = null
+            } finally {
+                releaseIncidentPublication()
+            }
+        }
+    }
+
+    private fun startVoicePipeline(enroll: Boolean) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            updateServiceNotification("يلزم منح إذن الميكروفون من واجهة التطبيق أولًا")
+            return
+        }
+        startRelay()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            startForeground(SERVICE_NOTIFICATION_ID, serviceNotification("تهيئة المراقبة الصوتية المحلية"),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        }
+        voiceEngine?.stop()
+        voiceEngine = VoiceDistressEngine(applicationContext,
+            onStatus = { status ->
+                if (status.startsWith("توقفت المراقبة الصوتية")) {
+                    runtimePrefs().edit()
+                        .putBoolean(KEY_VOICE_ENABLED, false)
+                        .putBoolean(KEY_VOICE_LISTENING, false)
+                        .apply()
+                }
+                updateServiceNotification(status)
+            },
+            onEnrolled = {
+                runtimePrefs().edit().putBoolean(KEY_VOICE_ENROLLED, true).putBoolean(KEY_VOICE_ENABLED, false).apply()
+                updateServiceNotification("اكتمل تسجيل بصمة صوت صاحب الحساب. تبدأ المراقبة الصوتية الآن.")
+                startVoicePipeline(false)
+            },
+            onOwnerDistress = { phrase, score ->
+                updateServiceNotification("تم التحقق من بصمة صاحب الحساب وعبارة الاستغاثة — جارٍ إنشاء البلاغ")
+                publishVoiceDistress(phrase, score)
+            },
+            onListeningChanged = { listening ->
+                runtimePrefs().edit().putBoolean(KEY_VOICE_LISTENING, listening).apply()
+            },
+            onPartialSpeech = { partial ->
+                runtimePrefs().edit()
+                    .putString(KEY_VOICE_PARTIAL, partial.take(90))
+                    .putLong(KEY_VOICE_LAST_ACTIVITY, System.currentTimeMillis())
+                    .apply()
+            })
+        runtimePrefs().edit()
+            .putBoolean(KEY_VOICE_LISTENING, false)
+            .putString(KEY_VOICE_PARTIAL, "")
+            .apply()
+        serviceScope.launch {
+            try {
+                val models = VoiceModelInstaller(applicationContext).ensureInstalled { updateServiceNotification(it) }
+                voiceEngine?.start(models.moonshineModelRootPath, models.speakerSpeechModelPath, models.speakerModelPath, enroll)
+                runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, !enroll).apply()
+            } catch (error: Exception) {
+                runtimePrefs().edit()
+                    .putBoolean(KEY_VOICE_ENABLED, false)
+                    .putBoolean(KEY_VOICE_LISTENING, false)
+                    .apply()
+                updateServiceNotification("تعذر تجهيز الصوت المحلي: ${error.message ?: "خطأ غير معروف"}")
+            }
+        }
+    }
+
+    private fun stopVoicePipeline() {
+        voiceEngine?.stop()
+        voiceEngine = null
+        runtimePrefs().edit()
+            .putBoolean(KEY_VOICE_ENABLED, false)
+            .putBoolean(KEY_VOICE_LISTENING, false)
+            .putString(KEY_VOICE_PARTIAL, "")
+            .apply()
+        updateServiceNotification("تم إيقاف المراقبة الصوتية")
+    }
+
+    private fun publishVoiceDistress(phrase: String, score: Float) {
+        cancelPendingFallForAnotherSos()
+        serviceScope.launch {
+            if (!::router.isInitialized) startRelay()
+            incidentRestoreJob?.join()
+            if (!reserveIncidentPublication()) {
+                updateServiceNotification("توجد استغاثة نشطة أو قيد الإنشاء؛ تم منع تكرار البلاغ")
+                return@launch
+            }
+            try {
+            if (!::router.isInitialized) return@launch
             val now = System.currentTimeMillis()
             val initialLocation = prepareInitialLocation()
-            val packet = EmergencyPacketFactory(
-                EmergencyEnvelopeAuthenticator(GuardianCrypto())
-            ).possibleFall(now, initialLocation)
-            val published = router.publish(packet, now)
-            if (published) {
+            val packet = EmergencyPacketFactory(EmergencyEnvelopeAuthenticator(GuardianCrypto())).voiceDistress(now, initialLocation)
+            if (router.publish(packet, now)) {
                 activeIncident = packet
                 startIncidentLocationTracking()
-                dispatchCloudReport(
-                    packet,
-                    "Sensor fusion detected free-fall (${candidate.freeFallDurationMs}ms), impact ${"%.2f".format(candidate.peakImpactG)}g, peak rotation ${"%.2f".format(candidate.peakAngularVelocityRadPerSec)}rad/s, then ${candidate.stillnessDurationMs}ms stillness. Heuristic score: ${(candidate.confidence * 100).toInt()}%. No cancellation was received."
-                )
+                dispatchCloudReport(packet, "Owner voice biometric matched locally (score ${"%.3f".format(score)}). Recognized distress phrase: $phrase. No raw audio or voice vector was uploaded.")
+                updateServiceNotification("تم إنشاء بلاغ استغاثة صوتي موثّق محليًا — جارٍ تمريره عبر Mesh")
+            } else updateServiceNotification("تعذر إنشاء بلاغ الاستغاثة الصوتي")
+            } finally {
+                releaseIncidentPublication()
             }
-            notificationManager.cancel(FALL_NOTIFICATION_ID)
-            updateServiceNotification(
-                if (published) "تم إرسال استغاثة السقوط — بدأ تحديث الموقع والتمرير عبر Mesh"
-                else "تعذر إنشاء استغاثة السقوط — تحقق من حالة الشبكة"
-            )
-            pendingFallJob = null
         }
     }
 
     private fun publishManualSos() {
-        if (!::router.isInitialized) startRelay()
+        cancelPendingFallForAnotherSos()
         serviceScope.launch {
+            if (!::router.isInitialized) startRelay()
+            incidentRestoreJob?.join()
+            if (!reserveIncidentPublication()) {
+                updateServiceNotification("توجد استغاثة نشطة أو قيد الإنشاء؛ تم منع تكرار البلاغ")
+                return@launch
+            }
+            try {
             if (!::router.isInitialized) return@launch
             val now = System.currentTimeMillis()
             val initialLocation = prepareInitialLocation()
@@ -191,6 +434,9 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 dispatchCloudReport(packet, "Manual SOS activated by the user. The emergency packet is also being relayed over the nearby MIMO Mesh.")
                 updateServiceNotification("تم إنشاء استغاثة يدوية — جارٍ تحديث الموقع والإبلاغ السحابي عند توفر الإنترنت")
             } else updateServiceNotification("تعذر إنشاء الاستغاثة اليدوية")
+            } finally {
+                releaseIncidentPublication()
+            }
         }
     }
 
@@ -198,23 +444,33 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         serviceScope.launch {
             val profile = GuardianProfileStore(applicationContext).read()
             if (profile.displayName.isBlank() || profile.email.isBlank()) {
-                updateServiceNotification("تم حفظ الاستغاثة وتمريرها عبر Mesh؛ أضف الاسم والبريد لتفعيل التقرير السحابي")
+                updateServiceNotification("الاستغاثة محفوظة عبر Mesh؛ افتح ملف الطوارئ وأدخل الاسم والبريد لتفعيل البلاغ السحابي")
                 return@launch
             }
             val language = resources.configuration.locales[0]?.language ?: "ar"
             val client = EmergencyDispatchClient()
-            val retryDelays = listOf(0L, 15_000L, 45_000L)
-            for ((index, waitMs) in retryDelays.withIndex()) {
-                if (waitMs > 0) delay(waitMs)
-                val sent = runCatching { client.send(packet, profile, language, summary) }.getOrDefault(false)
-                if (sent) {
-                    updateServiceNotification("تم إرسال تقرير الطوارئ السحابي بنجاح — رقم البلاغ ${packet.sosId.take(8)}")
+            var lastFailure = "تعذر الاتصال بالخادم"
+            var retryDelayMs = 15_000L
+            var attempt = 0
+            while (isActive) {
+                val result = client.send(packet, profile, language, summary)
+                attempt += 1
+                if (result.accepted) {
+                    updateServiceNotification("استلم خادم الإبلاغ الطلب للإرسال الآلي — رقم البلاغ ${packet.sosId.take(8)}")
                     return@launch
                 }
-                if (index == retryDelays.lastIndex) {
-                    updateServiceNotification("تعذر الوصول إلى الإبلاغ السحابي؛ الاستغاثة محفوظة ومستمرة عبر Mesh")
-                }
+                lastFailure = result.message
+                val status = result.httpCode
+                // Retry transient/network failures and throttling. Invalid client
+                // payloads/auth/configuration errors need user or server correction.
+                if (status != null && status in 400..499 && status != 408 && status != 429) break
+                updateServiceNotification(
+                    "تعذر الإبلاغ السحابي مؤقتًا (المحاولة $attempt): ${lastFailure.take(70)}. ستتم إعادة المحاولة تلقائيًا؛ Mesh مستمر."
+                )
+                delay(retryDelayMs)
+                retryDelayMs = (retryDelayMs * 2).coerceAtMost(5 * 60_000L)
             }
+            updateServiceNotification("تعذر الإبلاغ السحابي: ${lastFailure.take(90)}. الاستغاثة محفوظة ومستمرة عبر Mesh")
         }
     }
 
@@ -318,29 +574,84 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         activeIncident = null
     }
 
-    private fun showFallCountdown(candidate: PossibleFallCandidate) {
+    private fun showFallCountdown(candidate: PossibleFallCandidate, remainingMs: Long) {
         val cancelIntent = Intent(this, GuardianMeshService::class.java).setAction(ACTION_CANCEL_FALL)
         val cancelPendingIntent = PendingIntent.getService(
             this, FALL_CANCEL_REQUEST, cancelIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = NotificationCompat.Builder(this, EMERGENCY_CHANNEL)
+        val notification = NotificationCompat.Builder(this, FALL_WARNING_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle("هل تعرضت لسقوط؟")
-            .setContentText("اشتباه سقوط (${(candidate.confidence * 100).toInt()}%) — استغاثة بعد 20 ثانية إن لم تُلغِ.")
+            .setContentText("اشتباه سقوط (${(candidate.confidence * 100).toInt()}%) — استغاثة بعد ${((remainingMs + 999L) / 1_000L)} ثانية إن لم تُلغِ.")
             .setStyle(NotificationCompat.BigTextStyle().bigText(
-                "حلّل MIMO نمطًا يجمع سقوطًا حرًا واصطدامًا ثم سكونًا، بدرجة اشتباه ${(candidate.confidence * 100).toInt()}%. إذا كنت بخير اضغط «أنا بخير». إذا لم يحدث تفاعل خلال 20 ثانية، سيُنشئ الهاتف استغاثة سقوط ويربطها بمشاركة الموقع ثم يمررها عبر Mesh تلقائيًا."
+                "رصد الهاتف تسلسلًا غير معتاد وقد يكون سقوطًا. يصدر الهاتف إنذارًا صوتيًا واهتزازًا قبل إرسال الاستغاثة. إذا كنت بخير اضغط «أنا بخير — إلغاء» الآن. لن تُرسل الاستغاثة إلا بعد انتهاء مهلة التأكيد."
             ))
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .addAction(0, "أنا بخير — إلغاء", cancelPendingIntent)
             .setAutoCancel(false)
             .setOngoing(true)
             .build()
         notificationManager.notify(FALL_NOTIFICATION_ID, notification)
+        startFallWarningAlarm()
+    }
+
+    private fun startFallWarningAlarm() {
+        stopFallWarningAlarm()
+        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        fallWarningRingtone = alarmUri?.let { RingtoneManager.getRingtone(applicationContext, it) }
+        fallWarningRingtone?.apply {
+            audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isLooping = true
+            play()
+        }
+        fallWarningVibrator = getSystemService(Vibrator::class.java)
+        if (fallWarningVibrator?.hasVibrator() == true) {
+            fallWarningVibrator?.vibrate(
+                VibrationEffect.createWaveform(longArrayOf(0, 650, 300, 650), 0)
+            )
+        }
+    }
+
+    private fun stopFallWarningAlarm() {
+        runCatching { fallWarningRingtone?.stop() }
+        fallWarningRingtone = null
+        runCatching { fallWarningVibrator?.cancel() }
+        fallWarningVibrator = null
+    }
+
+    private fun clearFallPendingState() {
+        runtimePrefs().edit()
+            .putBoolean(KEY_FALL_PENDING, false)
+            .remove(KEY_FALL_STARTED_AT)
+            .remove(KEY_FALL_IMPACT_ELAPSED)
+            .remove(KEY_FALL_DETECTED_ELAPSED)
+            .remove(KEY_FALL_CONFIDENCE)
+            .remove(KEY_FALL_PEAK_IMPACT_G)
+            .remove(KEY_FALL_PEAK_ROTATION)
+            .remove(KEY_FALL_FREEFALL_MS)
+            .remove(KEY_FALL_STILLNESS_MS)
+            .apply()
+    }
+
+    private fun cancelPendingFallForAnotherSos() {
+        pendingFallJob?.cancel()
+        pendingFallJob = null
+        stopFallWarningAlarm()
+        clearFallPendingState()
+        notificationManager.cancel(FALL_NOTIFICATION_ID)
     }
 
     private fun cancelPendingFall() {
         pendingFallJob?.cancel()
         pendingFallJob = null
+        stopFallWarningAlarm()
+        clearFallPendingState()
         notificationManager.cancel(FALL_NOTIFICATION_ID)
         updateServiceNotification("تم إلغاء تنبيه السقوط")
     }
@@ -349,10 +660,12 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         serviceScope.launch {
             if (::router.isInitialized) router.replayPending(System.currentTimeMillis())
         }
+        runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, true).putInt(KEY_PEER_COUNT, if (::transport.isInitialized) transport.connectedPeerCount() else 1).apply()
         updateServiceNotification("الشبكة نشطة — تم الاتصال بهاتف قريب")
     }
 
     override fun onPeerDisconnected(endpointId: String) {
+        runtimePrefs().edit().putInt(KEY_PEER_COUNT, if (::transport.isInitialized) transport.connectedPeerCount() else 0).apply()
         updateServiceNotification("شبكة الاستغاثة تعمل — بانتظار أجهزة قريبة")
     }
 
@@ -394,6 +707,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     override fun onTransportError(message: String) {
+        runtimePrefs().edit().putInt(KEY_PEER_COUNT, 0).apply()
         updateServiceNotification(message)
     }
 
@@ -414,8 +728,28 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             "Emergency relay alerts",
             NotificationManager.IMPORTANCE_HIGH
         )
+        val fallWarningChannel = NotificationChannel(
+            FALL_WARNING_CHANNEL,
+            "إنذار تأكيد السقوط",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "إنذار صوتي واهتزازي قبل إرسال استغاثة السقوط، مع إمكانية الإلغاء."
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 650, 300, 650)
+            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            setSound(
+                alarmUri,
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
         notificationManager.createNotificationChannel(serviceChannel)
         notificationManager.createNotificationChannel(emergencyChannel)
+        notificationManager.createNotificationChannel(fallWarningChannel)
     }
 
     private fun serviceNotification(text: String): Notification =
@@ -427,7 +761,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             .setOnlyAlertOnce(true)
             .build()
 
+    private fun runtimePrefs() = getSharedPreferences(RUNTIME_PREFS, MODE_PRIVATE)
+
     private fun updateServiceNotification(text: String) {
+        runtimePrefs().edit().putString(KEY_LAST_STATUS, text).apply()
         if (!::notificationManager.isInitialized) return
         notificationManager.notify(SERVICE_NOTIFICATION_ID, serviceNotification(text))
     }
@@ -452,7 +789,18 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     override fun onDestroy() {
-        stopFallMonitoring()
+        stopFallWarningAlarm()
+        // ACTION_STOP explicitly clears the pending fall state. A system-driven service
+        // recreation must retain it so the original confirmation countdown can resume.
+        sensorMonitor?.stop()
+        sensorMonitor = null
+        pendingFallJob?.cancel()
+        pendingFallJob = null
+        // Release the microphone engine without clearing the user's monitoring preference.
+        // START_STICKY recreation can then reinitialize it from the persisted enrollment.
+        voiceEngine?.stop()
+        voiceEngine = null
+        runtimePrefs().edit().putBoolean(KEY_VOICE_LISTENING, false).apply()
         stopIncidentLocationTracking()
         stopTransport()
         serviceScope.cancel()
@@ -468,12 +816,35 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         const val ACTION_DISABLE_FALL = "com.stackcore.mimoguardian.mesh.DISABLE_FALL"
         const val ACTION_CANCEL_FALL = "com.stackcore.mimoguardian.mesh.CANCEL_FALL"
         const val ACTION_MANUAL_SOS = "com.stackcore.mimoguardian.mesh.MANUAL_SOS"
+        const val ACTION_ENROLL_VOICE = "com.stackcore.mimoguardian.mesh.ENROLL_VOICE"
+        const val ACTION_ENABLE_VOICE = "com.stackcore.mimoguardian.mesh.ENABLE_VOICE"
+        const val ACTION_DISABLE_VOICE = "com.stackcore.mimoguardian.mesh.DISABLE_VOICE"
         const val ACTION_RESOLVE_INCIDENT = "com.stackcore.mimoguardian.mesh.RESOLVE_INCIDENT"
+        const val RUNTIME_PREFS = "guardian_runtime_status"
+        const val KEY_MESH_ENABLED = "mesh_enabled"
+        const val KEY_FALL_ENABLED = "fall_enabled"
+        const val KEY_VOICE_ENABLED = "voice_enabled"
+        const val KEY_VOICE_ENROLLED = "voice_enrolled"
+        const val KEY_VOICE_LISTENING = "voice_listening"
+        const val KEY_VOICE_PARTIAL = "voice_partial"
+        const val KEY_VOICE_LAST_ACTIVITY = "voice_last_activity"
+        const val KEY_FALL_PENDING = "fall_pending"
+        const val KEY_FALL_STARTED_AT = "fall_started_at"
+        private const val KEY_FALL_IMPACT_ELAPSED = "fall_impact_elapsed"
+        private const val KEY_FALL_DETECTED_ELAPSED = "fall_detected_elapsed"
+        private const val KEY_FALL_CONFIDENCE = "fall_confidence"
+        private const val KEY_FALL_PEAK_IMPACT_G = "fall_peak_impact_g"
+        private const val KEY_FALL_PEAK_ROTATION = "fall_peak_rotation"
+        private const val KEY_FALL_FREEFALL_MS = "fall_freefall_ms"
+        private const val KEY_FALL_STILLNESS_MS = "fall_stillness_ms"
+        const val KEY_PEER_COUNT = "peer_count"
+        const val KEY_LAST_STATUS = "last_status"
         private const val SERVICE_CHANNEL = "guardian_mesh_service"
         private const val EMERGENCY_CHANNEL = "guardian_emergency_alerts"
+        private const val FALL_WARNING_CHANNEL = "mimo_fall_warning"
         private const val SERVICE_NOTIFICATION_ID = 4101
         private const val FALL_NOTIFICATION_ID = 4102
-        private const val FALL_CONFIRMATION_WINDOW_MS = 20_000L
+        private const val FALL_CONFIRMATION_WINDOW_MS = FallCountdownRecovery.CONFIRMATION_WINDOW_MS
         private const val RELAY_RETRY_INTERVAL_MS = 30_000L
         private const val FALL_CANCEL_REQUEST = 4103
     }

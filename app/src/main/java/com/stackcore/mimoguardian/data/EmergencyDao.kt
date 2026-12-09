@@ -13,6 +13,9 @@ interface EmergencyDao {
     @Query("SELECT * FROM emergencies WHERE status='ACTIVE' AND expiresAtEpochMs>:now ORDER BY updatedAtEpochMs DESC")
     suspend fun active(now: Long): List<EmergencyEntity>
 
+    @Query("SELECT * FROM emergencies ORDER BY createdAtEpochMs DESC LIMIT :limit")
+    suspend fun recentHistory(limit: Int): List<EmergencyEntity>
+
     @Query("SELECT * FROM emergencies WHERE status='ACTIVE' AND originId=:origin AND expiresAtEpochMs>:now ORDER BY updatedAtEpochMs DESC")
     suspend fun activeForOrigin(origin: String, now: Long): List<EmergencyEntity>
 
