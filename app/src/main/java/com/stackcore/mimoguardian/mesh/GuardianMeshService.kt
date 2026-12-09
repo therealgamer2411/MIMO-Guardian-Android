@@ -345,7 +345,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 startVoicePipeline(false)
             },
             onOwnerDistress = { phrase, score ->
-                updateServiceNotification("تم التحقق من بصمة صاحب الحساب وعبارة الاستغاثة — جارٍ إنشاء البلاغ")
+                updateServiceNotification(
+                    if (score >= 0.55f) "تم التعرف على الاستغاثة وتطابق بصمة الصوت — جارٍ إنشاء البلاغ"
+                    else "تم التعرف على الاستغاثة دون اشتراط تطابق البصمة — جارٍ إنشاء البلاغ"
+                )
                 publishVoiceDistress(phrase, score)
             },
             onListeningChanged = { listening ->
@@ -404,8 +407,13 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             if (router.publish(packet, now)) {
                 activeIncident = packet
                 startIncidentLocationTracking()
-                dispatchCloudReport(packet, "Owner voice biometric matched locally (score ${"%.3f".format(score)}). Recognized distress phrase: $phrase. No raw audio or voice vector was uploaded.")
-                updateServiceNotification("تم إنشاء بلاغ استغاثة صوتي موثّق محليًا — جارٍ تمريره عبر Mesh")
+                val biometricNote = if (score >= 0f) {
+                    "Speaker similarity score: ${"%.3f".format(score)} (supplemental signal only)."
+                } else {
+                    "Speaker biometric unavailable; distress phrase was accepted without biometric gating."
+                }
+                dispatchCloudReport(packet, "Recognized distress phrase: $phrase. $biometricNote No raw audio or voice vector was uploaded.")
+                updateServiceNotification("تم إنشاء بلاغ استغاثة صوتي — جارٍ تمريره عبر Mesh")
             } else updateServiceNotification("تعذر إنشاء بلاغ الاستغاثة الصوتي")
             } finally {
                 releaseIncidentPublication()
