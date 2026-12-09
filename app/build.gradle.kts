@@ -45,7 +45,7 @@ val prepareBundledVoiceModels by tasks.registering {
         destination.mkdirs()
         data class ModelArchive(val fileName: String, val url: String, val minimumBytes: Long, val requiredEntry: String)
         val archives = listOf(
-            ModelArchive("vosk-model-small-ar-tn-0.1-linto.zip", "https://alphacephei.com/vosk/models/vosk-model-small-ar-tn-0.1-linto.zip", 100_000_000L, "am/final.mdl"),
+            ModelArchive("vosk-model-ar-mgb2-0.4.zip", "https://alphacephei.com/vosk/models/vosk-model-ar-mgb2-0.4.zip", 250_000_000L, "am/final.mdl"),
             ModelArchive("vosk-model-spk-0.4.zip", "https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip", 5_000_000L, "final.ext.raw")
         )
         archives.forEach { model ->
