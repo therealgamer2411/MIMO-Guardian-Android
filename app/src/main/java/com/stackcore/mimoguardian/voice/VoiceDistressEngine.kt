@@ -68,6 +68,7 @@ class VoiceDistressEngine(
                 context = appContext,
                 modelRootPath = moonshineModelRootPath,
                 useDistressKeyterms = !enroll,
+                enableAcousticEvents = !enroll,
                 onPartialText = { text ->
                     if (running.get() && text.isNotBlank()) onPartialSpeech(text)
                 },
