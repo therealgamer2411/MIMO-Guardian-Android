@@ -40,6 +40,7 @@ class NearbyMeshTransport(
     private val appContext = context.applicationContext
     private val client: ConnectionsClient = Nearby.getConnectionsClient(appContext)
     private val connectedEndpoints = linkedSetOf<String>()
+    private val diagnostics = MeshTransportDiagnostics()
     private val pendingEndpoints = linkedSetOf<String>()
     @Volatile private var started = false
     private val strategy = Strategy.P2P_CLUSTER
@@ -49,6 +50,7 @@ class NearbyMeshTransport(
         override fun onPayloadReceived(endpointId: String, payload: Payload) {
             if (payload.type != Payload.Type.BYTES) return
             val bytes = payload.asBytes() ?: return
+            diagnostics.recordReceived(bytes.size, System.currentTimeMillis())
             listener.onBytesReceived(endpointId, bytes.copyOf())
         }
 
@@ -66,8 +68,10 @@ class NearbyMeshTransport(
             synchronized(connectedEndpoints) { pendingEndpoints.remove(endpointId) }
             if (result.status.isSuccess) {
                 synchronized(connectedEndpoints) { connectedEndpoints.add(endpointId) }
+                diagnostics.recordConnected(System.currentTimeMillis())
                 listener.onPeerConnected(endpointId)
             } else {
+                diagnostics.recordError("Connection failed: ${result.status.statusCode}")
                 reportFailure("Connection failed: ${result.status.statusCode}", null)
             }
         }
@@ -77,6 +81,7 @@ class NearbyMeshTransport(
                 connectedEndpoints.remove(endpointId)
                 pendingEndpoints.remove(endpointId)
             }
+            diagnostics.recordDisconnected(System.currentTimeMillis())
             listener.onPeerDisconnected(endpointId)
         }
     }
@@ -92,6 +97,7 @@ class NearbyMeshTransport(
                 }
             }
             if (shouldRequest) {
+                diagnostics.recordConnectionAttempt()
                 client.requestConnection(endpointName, endpointId, lifecycleCallback)
                     .addOnFailureListener {
                         synchronized(connectedEndpoints) { pendingEndpoints.remove(endpointId) }
@@ -152,20 +158,36 @@ class NearbyMeshTransport(
 
     fun connectedPeerCount(): Int = synchronized(connectedEndpoints) { connectedEndpoints.size }
 
+    fun diagnosticsSnapshot(): MeshTransportSnapshot = diagnostics.snapshot(connectedPeerCount())
+
     fun sendTo(endpointId: String, bytes: ByteArray) {
         require(bytes.size <= 72 * 1024) { "Mesh payload exceeds 72 KiB limit" }
         val isConnected = synchronized(connectedEndpoints) { endpointId in connectedEndpoints }
-        if (!isConnected) return
+        if (!isConnected) {
+            diagnostics.recordSendDroppedWithoutPeer()
+            return
+        }
         client.sendPayload(endpointId, Payload.fromBytes(bytes.copyOf()))
-            .addOnFailureListener { reportFailure("Send direct payload", it) }
+            .addOnSuccessListener { diagnostics.recordSendAccepted(bytes.size) }
+            .addOnFailureListener {
+                diagnostics.recordSendFailure(it.localizedMessage)
+                reportFailure("Send direct payload", it)
+            }
     }
 
     fun sendToAll(bytes: ByteArray) {
         require(bytes.size <= 72 * 1024) { "Mesh payload exceeds 72 KiB limit" }
         val endpoints = synchronized(connectedEndpoints) { connectedEndpoints.toList() }
-        if (endpoints.isEmpty()) return
+        if (endpoints.isEmpty()) {
+            diagnostics.recordSendDroppedWithoutPeer()
+            return
+        }
         client.sendPayload(endpoints, Payload.fromBytes(bytes.copyOf()))
-            .addOnFailureListener { reportFailure("Send payload", it) }
+            .addOnSuccessListener { diagnostics.recordSendAccepted(bytes.size) }
+            .addOnFailureListener {
+                diagnostics.recordSendFailure(it.localizedMessage)
+                reportFailure("Send payload", it)
+            }
     }
 
     fun stop() {
@@ -181,6 +203,7 @@ class NearbyMeshTransport(
 
     private fun reportFailure(operation: String, error: Exception?) {
         val detail = error?.localizedMessage?.take(180) ?: "Unknown transport error"
+        diagnostics.recordError("$operation: $detail")
         listener.onTransportError("$operation: $detail")
     }
 
