@@ -117,7 +117,14 @@ class FallDetectionEngine(
         if (accelerationLooksStill && rotationLooksStill) {
             if (stillnessStartedAt == null) stillnessStartedAt = elapsedMs
             val stillFor = elapsedMs - (stillnessStartedAt ?: elapsedMs)
-            if (stillFor >= requiredStillnessMs) {
+            // Without a gyroscope, wait for the longer accelerometer-only evidence window
+            // instead of discarding the candidate at the normal gyro confirmation time.
+            val confirmationStillnessMs = if (gyroscopeObserved) {
+                requiredStillnessMs
+            } else {
+                maxOf(requiredStillnessMs, ACCELEROMETER_ONLY_STILLNESS_MS)
+            }
+            if (stillFor >= confirmationStillnessMs) {
                 val rotationEvidence = if (gyroscopeObserved) {
                     peakAngularVelocity >= MINIMUM_FALL_ROTATION_RAD_PER_SEC
                 } else {
