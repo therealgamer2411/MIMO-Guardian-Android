@@ -144,14 +144,13 @@ class VoiceDistressEngine(
         val audio = line.audioData
         if (audio == null || audio.isEmpty()) return
 
-        val vector = extractSpeakerVector(
-            audio,
-            if (enrollmentMode) MIN_ENROLLMENT_SPEAKER_FRAMES else MIN_DISTRESS_SPEAKER_FRAMES,
-            if (enrollmentMode) MIN_ENROLLMENT_AUDIO_SAMPLES else MIN_DISTRESS_AUDIO_SAMPLES
-        )
-        if (!running.get()) return
-
         if (enrollmentMode) {
+            val vector = extractSpeakerVector(
+                audio,
+                MIN_ENROLLMENT_SPEAKER_FRAMES,
+                MIN_ENROLLMENT_AUDIO_SAMPLES
+            )
+            if (!running.get()) return
             if (vector == null) {
                 showHint("لم نلتقط عينة صوت كافية للبصمة. قل جملة طبيعية لمدة 4-5 ثوانٍ.")
                 return
@@ -176,17 +175,26 @@ class VoiceDistressEngine(
                         .onFailure {
                             onStatus("فشل حفظ بصمة الصوت: ${it.message ?: "خطأ"}")
                         }
+                }
             }
             return
         }
 
+        // Do not run the speaker model over ordinary conversation; only examine a completed
+        // utterance after Moonshine has recognized a possible distress phrase.
         if (text.isBlank() || !isDistressPhrase(text)) return
         onPartialSpeech(text)
 
-        val speakerVector = vector ?: run {
+        val speakerVector = extractSpeakerVector(
+            audio,
+            MIN_DISTRESS_SPEAKER_FRAMES,
+            MIN_DISTRESS_AUDIO_SAMPLES
+        ) ?: run {
             showHint("تم التقاط عبارة استغاثة، لكن مقطعها قصير للتحقق من صاحب الحساب. أعد العبارة بوضوح أو استخدم زر الاستغاثة اليدوي.")
             return
         }
+        if (!running.get()) return
+
         val score = store.similarity(speakerVector) ?: run {
             onStatus("لا توجد بصمة صوت صالحة لصاحب الحساب. أعد تسجيل بصمتك.")
             return
