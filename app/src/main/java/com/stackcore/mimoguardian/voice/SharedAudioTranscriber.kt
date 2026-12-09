@@ -224,17 +224,22 @@ internal class SharedAudioTranscriber(
 
         val thread = captureThread
         captureThread = null
-        if (thread != null && thread !== Thread.currentThread()) {
-            runCatching { thread.join(CAPTURE_JOIN_TIMEOUT_MS) }
+        if (thread != null) {
+            if (thread !== Thread.currentThread()) {
+                runCatching { thread.join(CAPTURE_JOIN_TIMEOUT_MS) }
+            }
             if (thread.isAlive) {
                 Thread({
-                    try {
-                        thread.join()
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                    } finally {
-                        releaseAndClose(activeRecorder)
+                    var interrupted = false
+                    while (thread.isAlive) {
+                        try {
+                            thread.join()
+                        } catch (_: InterruptedException) {
+                            interrupted = true
+                        }
                     }
+                    releaseAndClose(activeRecorder)
+                    if (interrupted) Thread.currentThread().interrupt()
                 }, "mimo-audio-deferred-cleanup").apply {
                     isDaemon = true
                     start()
