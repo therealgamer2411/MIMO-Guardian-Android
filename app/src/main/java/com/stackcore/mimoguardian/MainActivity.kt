@@ -44,18 +44,20 @@ import com.stackcore.mimoguardian.ui.FirstAidAssistantDialog
 import com.stackcore.mimoguardian.ui.MimoOnboardingScreen
 import kotlinx.coroutines.delay
 
-private val Ink = Color(0xFF14243A)
-private val Navy = Color(0xFF10243B)
-private val NavySoft = Color(0xFF1B3855)
-private val Blue = Color(0xFF326B91)
-private val Teal = Color(0xFF16877D)
-private val Mint = Color(0xFFE5F4F0)
-private val Gold = Color(0xFFE5BD78)
-private val Canvas = Color(0xFFF4F7FA)
-private val Muted = Color(0xFF718096)
-private val Line = Color(0xFFE6ECF1)
+private val Ink = Color(0xFF173B35)
+private val Navy = Color(0xFF123B36)
+private val NavySoft = Color(0xFF24564E)
+private val Blue = Color(0xFF287A78)
+private val Teal = Color(0xFF168477)
+private val Mint = Color(0xFFE2F2EC)
+private val Gold = Color(0xFFE6B85C)
+private val Canvas = Color(0xFFF3F7F4)
+private val Muted = Color(0xFF71837D)
+private val Line = Color(0xFFE1EAE5)
 private val White = Color(0xFFFFFFFF)
-private val Danger = Color(0xFFCE4B55)
+private val Danger = Color(0xFFD94F5C)
+private val SoftBlue = Color(0xFFE8F1F5)
+private val SoftAmber = Color(0xFFFFF4DF)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -335,12 +337,24 @@ private fun GuardianApplicationUi() {
                     onProfile = { showProfile = true },
                     onContacts = { showContacts = true },
                     onMedic = { showMedic = true },
-                    onNetworkHelp = { showDemo = true }
+                    onNetworkHelp = { showDemo = true },
+                    onEnableBluetooth = {
+                        if (!adapterEnabled()) {
+                            enableBluetoothLauncher.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                        } else {
+                            context.startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+                        }
+                    },
+                    onOpenLocationSettings = {
+                        context.startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                    }
                 )
             }
         }
     }
 }
+
+private enum class DashboardSection { VOICE, FALL, NETWORK, BLUETOOTH, LOCATION, PEERS }
 
 @Composable
 private fun OnePageDashboard(
@@ -369,292 +383,130 @@ private fun OnePageDashboard(
     onProfile: () -> Unit,
     onContacts: () -> Unit,
     onMedic: () -> Unit,
-    onNetworkHelp: () -> Unit
+    onNetworkHelp: () -> Unit,
+    onEnableBluetooth: () -> Unit,
+    onOpenLocationSettings: () -> Unit
 ) {
+    var activeSection by remember { mutableStateOf<DashboardSection?>(null) }
+    if (activeSection != null) {
+        DashboardFeatureScreen(
+            section = activeSection!!,
+            relayEnabled = relayEnabled,
+            fallEnabled = fallEnabled,
+            bluetoothEnabled = bluetoothEnabled,
+            locationEnabled = locationEnabled,
+            voiceEnabled = voiceEnabled,
+            voiceEnrolled = voiceEnrolled,
+            voiceListening = voiceListening,
+            voicePartial = voicePartial,
+            fallPending = fallPending,
+            fallSecondsRemaining = fallSecondsRemaining,
+            connectedPeerCount = connectedPeerCount,
+            serviceStatus = serviceStatus,
+            onBack = { activeSection = null },
+            onToggleFall = onToggleFall,
+            onToggleVoice = onToggleVoice,
+            onToggleNetwork = onToggleNetwork,
+            onCancelFall = onCancelFall,
+            onEnableBluetooth = onEnableBluetooth,
+            onOpenLocationSettings = onOpenLocationSettings,
+            onNetworkHelp = onNetworkHelp
+        )
+        return
+    }
+
     Column(
         Modifier
             .fillMaxSize()
             .background(Canvas)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(15.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(17.dp)
     ) {
-        HeaderBlock("كل وظائف الحماية في شاشة واحدة")
+        HeaderBlock("مركز الأمان الشخصي")
         HeroEmergencyCard(
             protected = relayEnabled || fallEnabled || voiceEnabled,
             onSos = onManualSos
         )
 
-        SectionHeading("حالة الحماية الآن", "المؤشرات التالية تعكس حالة الخدمات الفعلية على الهاتف")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard(
-                "الميكروفون",
-                when {
-                    voiceListening -> "يسمع الآن"
-                    voiceEnabled -> "يحتاج فحصًا"
-                    else -> "متوقف"
+        SectionHeading("التحكم في الحماية", "اضغط على أي بطاقة لفتح إعداداتها والتحكم بها")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FeatureNavigationCard(
+                title = "الاستغاثة الصوتية",
+                status = when {
+                    voiceListening -> "تستمع الآن"
+                    voiceEnabled -> "قيد التشغيل"
+                    voiceEnrolled -> "البصمة جاهزة"
+                    else -> "تحتاج إعدادًا"
                 },
-                voiceListening,
-                Modifier.weight(1f),
-                "🎙"
+                symbol = "◖",
+                active = voiceListening,
+                modifier = Modifier.weight(1f),
+                onClick = { activeSection = DashboardSection.VOICE }
             )
-            MetricCard(
-                "السقوط",
-                if (fallEnabled) "مفعّل" else "متوقف",
-                fallEnabled,
-                Modifier.weight(1f),
-                "◇"
-            )
-            MetricCard(
-                "الشبكة",
-                if (relayEnabled) "نشطة" else "متوقفة",
-                relayEnabled,
-                Modifier.weight(1f),
-                "⌁"
+            FeatureNavigationCard(
+                title = "اكتشاف السقوط",
+                status = if (fallPending) "إنذار جارٍ" else if (fallEnabled) "الحماية مفعلة" else "متوقف",
+                symbol = "⌁",
+                active = fallEnabled,
+                modifier = Modifier.weight(1f),
+                onClick = { activeSection = DashboardSection.FALL }
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricCard(
-                "البلوتوث",
-                if (bluetoothEnabled) "جاهز" else "متوقف",
-                bluetoothEnabled,
-                Modifier.weight(1f),
-                "ᛒ"
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FeatureNavigationCard(
+                title = "شبكة الاستغاثة",
+                status = if (relayEnabled) "الخدمة نشطة" else "متوقفة",
+                symbol = "⌘",
+                active = relayEnabled,
+                modifier = Modifier.weight(1f),
+                onClick = { activeSection = DashboardSection.NETWORK }
             )
-            MetricCard(
-                "الموقع",
-                if (locationEnabled) "جاهز" else "غير جاهز",
-                locationEnabled,
-                Modifier.weight(1f),
-                "◎"
-            )
-            MetricCard(
-                "الأجهزة القريبة",
-                connectedPeerCount.toString(),
-                connectedPeerCount > 0,
-                Modifier.weight(1f),
-                "⌘"
+            FeatureNavigationCard(
+                title = "البلوتوث",
+                status = if (bluetoothEnabled) "مفعّل" else "غير مفعّل",
+                symbol = "ᛒ",
+                active = bluetoothEnabled,
+                modifier = Modifier.weight(1f),
+                onClick = { activeSection = DashboardSection.BLUETOOTH }
             )
         }
-
-        Surface(
-            color = White,
-            shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.dp, Line),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "الاستغاثة الصوتية",
-                        color = Ink,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatusPill(
-                        when {
-                            voiceListening -> "الميكروفون يستمع"
-                            voiceEnabled -> "الخدمة غير مؤكدة"
-                            voiceEnrolled -> "البصمة مسجلة"
-                            else -> "لم تُسجل البصمة"
-                        },
-                        voiceListening
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(if (voiceListening) Teal else if (voiceEnabled) Gold else Line)
-                    )
-                    Spacer(Modifier.width(9.dp))
-                    Text(
-                        when {
-                            voiceListening -> "الهاتف يسمع عبارات الاستغاثة الآن"
-                            voiceEnabled -> "الخدمة مفعلة لكن لم يصل تأكيد أن الميكروفون يستمع"
-                            voiceEnrolled -> "بصمتك محفوظة. شغّل المراقبة لبدء الاستماع."
-                            else -> "سجّل بصمة صوتك أولًا حتى يتعرف الهاتف على صاحب الحساب."
-                        },
-                        color = Muted,
-                        fontSize = 11.sp,
-                        lineHeight = 17.sp
-                    )
-                }
-                if (voicePartial.isNotBlank()) {
-                    Surface(
-                        color = Mint,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            "ما التقطه الميكروفون: " + voicePartial,
-                            color = Teal,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(11.dp)
-                        )
-                    }
-                } else {
-                    Text(
-                        "عند الكلام سيظهر هنا النص الذي التقطه محرك التعرف الصوتي.",
-                        color = Muted,
-                        fontSize = 10.sp
-                    )
-                }
-                Button(
-                    onClick = onToggleVoice,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (voiceEnabled) NavySoft else Blue
-                    )
-                ) {
-                    Text(
-                        when {
-                            voiceEnabled -> "إيقاف الاستماع الصوتي"
-                            voiceEnrolled -> "تشغيل الاستغاثة الصوتية"
-                            else -> "تسجيل بصمة صوت صاحب الهاتف"
-                        },
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FeatureNavigationCard(
+                title = "خدمات الموقع",
+                status = if (locationEnabled) "جاهز" else "يحتاج تفعيلًا",
+                symbol = "◎",
+                active = locationEnabled,
+                modifier = Modifier.weight(1f),
+                onClick = { activeSection = DashboardSection.LOCATION }
+            )
+            FeatureNavigationCard(
+                title = "الأجهزة القريبة",
+                status = if (connectedPeerCount == 0) "لا يوجد اتصال" else "$connectedPeerCount متصل",
+                symbol = "⌘",
+                active = connectedPeerCount > 0,
+                modifier = Modifier.weight(1f),
+                onClick = { activeSection = DashboardSection.PEERS }
+            )
         }
 
-        Surface(
-            color = White,
-            shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.dp, Line),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        if (fallPending) {
+            Surface(
+                color = SoftAmber,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, Color(0xFFF0D9A9)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "اكتشاف السقوط",
-                        color = Ink,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatusPill(if (fallEnabled) "الحماية مفعلة" else "متوقف", fallEnabled)
-                }
-                Text(
-                    "لا يعتمد هذا المسار على الميكروفون أو بصمة الصوت. يحلل تسلسل الحركة والاصطدام والدوران والسكون، ثم ينبهك قبل إنشاء البلاغ.",
-                    color = Muted,
-                    fontSize = 11.sp,
-                    lineHeight = 18.sp
-                )
-                if (fallPending) {
-                    Surface(
-                        color = Color(0xFFFFF2E8),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Text(
-                                "إنذار سقوط محتمل — هل أنت بخير؟",
-                                color = Danger,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                "سيتم إرسال الاستغاثة بعد " + fallSecondsRemaining + " ثانية إذا لم تُلغِ. يصدر الهاتف إنذارًا صوتيًا واهتزازًا أثناء هذه المهلة.",
-                                color = Ink,
-                                fontSize = 11.sp,
-                                lineHeight = 17.sp
-                            )
-                            Button(
-                                onClick = onCancelFall,
-                                modifier = Modifier.fillMaxWidth().height(48.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Danger)
-                            ) {
-                                Text("أنا بخير — إلغاء الاستغاثة", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                } else {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("إنذار سقوط محتمل — هل أنت بخير؟", color = Danger, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("ستنطلق الاستغاثة بعد $fallSecondsRemaining ثانية إذا لم تُلغِ. اضغط للإلغاء إذا كنت بخير.", color = Ink, fontSize = 12.sp, lineHeight = 19.sp)
                     Button(
-                        onClick = onToggleFall,
+                        onClick = onCancelFall,
                         modifier = Modifier.fillMaxWidth().height(48.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (fallEnabled) NavySoft else Blue
-                        )
-                    ) {
-                        Text(
-                            if (fallEnabled) "إيقاف اكتشاف السقوط" else "تفعيل اكتشاف السقوط",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                        shape = RoundedCornerShape(15.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Danger)
+                    ) { Text("أنا بخير — إلغاء الاستغاثة", fontWeight = FontWeight.Bold) }
                 }
-            }
-        }
-
-        Surface(
-            color = White,
-            shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.dp, Line),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "شبكة تمرير الاستغاثات",
-                        color = Ink,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatusPill(if (relayEnabled) "الخدمة نشطة" else "غير نشطة", relayEnabled)
-                }
-                Text(
-                    "ترسل البلاغات إلى الأجهزة القريبة المتوافقة لتمريرها عبر الشبكة. ظهور الشبكة نشطة لا يعني أن جهازًا قريبًا متصل؛ عدد الأجهزة المتصلة: " + connectedPeerCount,
-                    color = Muted,
-                    fontSize = 11.sp,
-                    lineHeight = 18.sp
-                )
-                Button(
-                    onClick = onToggleNetwork,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (relayEnabled) NavySoft else Blue
-                    )
-                ) {
-                    Text(
-                        if (relayEnabled) "إيقاف الخدمة وجميع المراقبات" else "تشغيل شبكة الاستغاثة",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Text(
-                    "تنبيه: إيقاف الخدمة يوقف معها مراقبة السقوط والصوت.",
-                    color = Muted,
-                    fontSize = 10.sp
-                )
-                ActionTile(
-                    "كيف تنتقل الاستغاثة؟",
-                    "شرح مبسط لتمرير البلاغ بين الأجهزة القريبة",
-                    "›",
-                    onNetworkHelp
-                )
             }
         }
 
@@ -670,61 +522,270 @@ private fun OnePageDashboard(
 
         Surface(
             color = White,
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             border = BorderStroke(1.dp, Line),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                Text(
-                    "حالة النظام",
-                    color = Ink,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(serviceStatus, color = Muted, fontSize = 11.sp, lineHeight = 18.sp)
-                Text(
-                    "الحساب: " + profileName.ifBlank { "لم يُسجل الاسم بعد" },
-                    color = Blue,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("طريقة الاستخدام", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                QuickStartStep("1", "جهّز الاتصال", "فعّل البلوتوث والموقع ثم شغّل شبكة الاستغاثة.")
+                QuickStartStep("2", "فعّل الحماية", "شغّل اكتشاف السقوط وسجّل بصمة الصوت لتفعيل الاستغاثة الصوتية.")
+                QuickStartStep("3", "عند الطوارئ", "اضغط زر SOS أو اترك آليات الحماية المفعّلة تعمل تلقائيًا.")
             }
         }
 
-        SectionHeading("آخر البلاغات", "ملخص آخر البلاغات دون مغادرة الشاشة الرئيسية")
+        SectionHeading("آخر البلاغات", "أحدث البلاغات المحفوظة على هذا الهاتف")
         EmergencyHistoryList(recentHistory)
 
-        SectionHeading("حسابك والمساعدة", "إدارة هذه العناصر من نفس الصفحة")
+        SectionHeading("الحساب والمساعدة", "إعداداتك وجهات الاتصال والمساندة")
         ProfilePanel(profileName, profileEmail, onProfile)
-        ActionTile(
-            "جهات الاتصال الموثوقة",
-            "إضافة ومراجعة الأشخاص الذين يمكنهم تلقي البلاغات",
-            "›",
-            onContacts
-        )
-        ActionTile(
-            "مساعد الإسعافات الأولية",
-            "إرشادات أولية عند وقوع حالة طارئة",
-            "›",
-            onMedic
-        )
-        Surface(
-            color = Color(0xFFFFF8EC),
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        ActionTile("جهات الاتصال الموثوقة", "إدارة الأشخاص الذين يمكنهم تلقي البلاغات", "‹", onContacts)
+        ActionTile("مساعد الإسعافات الأولية", "إرشادات أولية عند وقوع حالة طارئة", "‹", onMedic)
+        Surface(color = SoftAmber, shape = RoundedCornerShape(18.dp)) {
             Text(
-                "مهم: MIMO Guardian أداة مساعدة قيد الاختبار وليست بديلًا عن خدمات الطوارئ الرسمية. دقة التعرف على اللهجة المصرية وتمييز سقوط الشخص من سقوط الهاتف تحتاج إلى اختبار واقعي على الهاتف.",
-                color = Color(0xFF80643C),
+                "تنبيه: MIMO Guardian أداة مساعدة قيد الاختبار وليست بديلًا عن خدمات الطوارئ الرسمية. يجب اختبار كشف السقوط والتعرف على اللهجة المصرية عمليًا على الهاتف.",
+                color = Color(0xFF80633C),
                 fontSize = 11.sp,
                 lineHeight = 18.sp,
                 modifier = Modifier.padding(14.dp)
             )
         }
         Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun DashboardFeatureScreen(
+    section: DashboardSection,
+    relayEnabled: Boolean,
+    fallEnabled: Boolean,
+    bluetoothEnabled: Boolean,
+    locationEnabled: Boolean,
+    voiceEnabled: Boolean,
+    voiceEnrolled: Boolean,
+    voiceListening: Boolean,
+    voicePartial: String,
+    fallPending: Boolean,
+    fallSecondsRemaining: Int,
+    connectedPeerCount: Int,
+    serviceStatus: String,
+    onBack: () -> Unit,
+    onToggleFall: () -> Unit,
+    onToggleVoice: () -> Unit,
+    onToggleNetwork: () -> Unit,
+    onCancelFall: () -> Unit,
+    onEnableBluetooth: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+    onNetworkHelp: () -> Unit
+) {
+    val title = when (section) {
+        DashboardSection.VOICE -> "الاستغاثة الصوتية"
+        DashboardSection.FALL -> "اكتشاف السقوط"
+        DashboardSection.NETWORK -> "شبكة الاستغاثة"
+        DashboardSection.BLUETOOTH -> "البلوتوث والأجهزة القريبة"
+        DashboardSection.LOCATION -> "خدمات الموقع"
+        DashboardSection.PEERS -> "الأجهزة القريبة"
+    }
+    val status = when (section) {
+        DashboardSection.VOICE -> when {
+            voiceListening -> "الميكروفون يستمع الآن"
+            voiceEnabled -> "الخدمة مفعلة — تحقق من حالة الاستماع"
+            voiceEnrolled -> "بصمة الصوت مسجلة"
+            else -> "بصمة الصوت غير مسجلة"
+        }
+        DashboardSection.FALL -> if (fallPending) "إنذار سقوط قيد التأكيد" else if (fallEnabled) "اكتشاف السقوط مفعّل" else "اكتشاف السقوط متوقف"
+        DashboardSection.NETWORK -> if (relayEnabled) "شبكة التمرير نشطة" else "شبكة التمرير متوقفة"
+        DashboardSection.BLUETOOTH -> if (bluetoothEnabled) "البلوتوث مفعّل على الهاتف" else "البلوتوث متوقف"
+        DashboardSection.LOCATION -> if (locationEnabled) "خدمات الموقع مفعّلة" else "خدمات الموقع متوقفة"
+        DashboardSection.PEERS -> if (connectedPeerCount == 0) "لا توجد أجهزة متصلة حاليًا" else "$connectedPeerCount جهاز متصل"
+    }
+    val description = when (section) {
+        DashboardSection.VOICE -> "يسمع الهاتف عبارات الاستغاثة باللغة العربية، ثم يتحقق من بصمة صوت صاحب الحساب قبل إنشاء بلاغ صوتي. هذا المسار يحتاج تسجيل البصمة وإذن الميكروفون."
+        DashboardSection.FALL -> "يحلل الهاتف تسلسل الحركة والسقوط والاصطدام والدوران والسكون. هذه الحماية مستقلة تمامًا عن الميكروفون وبصمة الصوت، وتتيح مهلة إلغاء قبل إرسال البلاغ."
+        DashboardSection.NETWORK -> "تسمح الشبكة للأجهزة القريبة المتوافقة بتمرير البلاغات فيما بينها. نشاط الخدمة لا يعني بالضرورة وجود هاتف آخر متصل."
+        DashboardSection.BLUETOOTH -> "يستخدم التطبيق اتصال الأجهزة القريبة للمساعدة في اكتشاف الأجهزة وتمرير الاستغاثات. تفعيل البلوتوث وحده لا يعني أن شبكة التمرير بدأت."
+        DashboardSection.LOCATION -> "يساعد الموقع في إرفاق إحداثيات الهاتف ببلاغ الطوارئ وتحديث موقع البلاغ عندما تسمح صلاحيات النظام."
+        DashboardSection.PEERS -> "هنا ترى عدد الأجهزة القريبة المتصلة فعليًا. إذا كان العدد صفرًا فهذا لا يمنع إنشاء بلاغ محليًا، لكنه يعني عدم وجود جهاز متصل لتمريره في هذه اللحظة."
+    }
+    val symbol = when (section) {
+        DashboardSection.VOICE -> "◖"
+        DashboardSection.FALL -> "⌁"
+        DashboardSection.NETWORK -> "⌘"
+        DashboardSection.BLUETOOTH -> "ᛒ"
+        DashboardSection.LOCATION -> "◎"
+        DashboardSection.PEERS -> "⌘"
+    }
+    Column(
+        Modifier.fillMaxSize().background(Canvas).verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("رجوع", color = Teal, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.weight(1f))
+            Text(".mimo", color = Teal, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+        }
+        Surface(
+            color = White,
+            shape = RoundedCornerShape(26.dp),
+            border = BorderStroke(1.dp, Line),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                Box(
+                    Modifier.size(58.dp).clip(RoundedCornerShape(19.dp)).background(Mint),
+                    contentAlignment = Alignment.Center
+                ) { Text(symbol, color = Teal, fontSize = 28.sp, fontWeight = FontWeight.Bold) }
+                Text(title, color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Black)
+                StatusPill(status, when (section) {
+                    DashboardSection.VOICE -> voiceListening
+                    DashboardSection.FALL -> fallEnabled
+                    DashboardSection.NETWORK -> relayEnabled
+                    DashboardSection.BLUETOOTH -> bluetoothEnabled
+                    DashboardSection.LOCATION -> locationEnabled
+                    DashboardSection.PEERS -> connectedPeerCount > 0
+                })
+                Text(description, color = Muted, fontSize = 13.sp, lineHeight = 22.sp)
+                when (section) {
+                    DashboardSection.VOICE -> {
+                        Text(
+                            if (voiceEnrolled) "حالة البصمة: مسجلة على هذا الهاتف." else "لم تُسجل بصمة صوت صاحب الحساب بعد.",
+                            color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                        )
+                        if (voicePartial.isNotBlank()) {
+                            Surface(color = Mint, shape = RoundedCornerShape(13.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text("آخر نص التقطه الميكروفون: $voicePartial", color = Teal, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+                            }
+                        }
+                        Button(
+                            onClick = onToggleVoice,
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = if (voiceEnabled) NavySoft else Teal)
+                        ) {
+                            Text(
+                                when {
+                                    voiceEnabled -> "إيقاف الاستماع الصوتي"
+                                    voiceEnrolled -> "تشغيل الاستغاثة الصوتية"
+                                    else -> "تسجيل بصمة صوت صاحب الهاتف"
+                                },
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    DashboardSection.FALL -> {
+                        if (fallPending) {
+                            Surface(color = SoftAmber, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("متبقي $fallSecondsRemaining ثانية", color = Danger, fontWeight = FontWeight.ExtraBold)
+                                    Text("يصدر الهاتف إنذارًا صوتيًا واهتزازًا قبل إنشاء الاستغاثة.", color = Ink, fontSize = 12.sp)
+                                    Button(
+                                        onClick = onCancelFall,
+                                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Danger)
+                                    ) { Text("أنا بخير — إلغاء الاستغاثة", fontWeight = FontWeight.Bold) }
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = onToggleFall,
+                                modifier = Modifier.fillMaxWidth().height(52.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = if (fallEnabled) NavySoft else Teal)
+                            ) { Text(if (fallEnabled) "إيقاف اكتشاف السقوط" else "تفعيل اكتشاف السقوط", fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                    DashboardSection.NETWORK -> {
+                        Text("الأجهزة المتصلة حاليًا: $connectedPeerCount", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Button(
+                            onClick = onToggleNetwork,
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = if (relayEnabled) NavySoft else Teal)
+                        ) {
+                            Text(if (relayEnabled) "إيقاف الخدمة وجميع المراقبات" else "تشغيل شبكة الاستغاثة", fontWeight = FontWeight.Bold)
+                        }
+                        Text("إيقاف الخدمة يوقف مراقبة السقوط والصوت أيضًا.", color = Muted, fontSize = 11.sp)
+                        ActionTile("كيف تنتقل الاستغاثة؟", "شرح مبسط لتمرير البلاغ بين الأجهزة", "‹", onNetworkHelp)
+                    }
+                    DashboardSection.BLUETOOTH -> {
+                        Button(
+                            onClick = onEnableBluetooth,
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Teal)
+                        ) { Text(if (bluetoothEnabled) "فتح إعدادات البلوتوث" else "تفعيل البلوتوث", fontWeight = FontWeight.Bold) }
+                        Text("بعد تفعيل البلوتوث، ارجع إلى هذه الشاشة وشغّل شبكة الاستغاثة من بطاقة الشبكة.", color = Muted, fontSize = 12.sp, lineHeight = 19.sp)
+                    }
+                    DashboardSection.LOCATION -> {
+                        Button(
+                            onClick = onOpenLocationSettings,
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Teal)
+                        ) { Text(if (locationEnabled) "إدارة إعدادات الموقع" else "تفعيل خدمات الموقع", fontWeight = FontWeight.Bold) }
+                        Text("قد يحتاج التطبيق أيضًا إلى صلاحيات الموقع من إعدادات أذونات التطبيق.", color = Muted, fontSize = 11.sp)
+                    }
+                    DashboardSection.PEERS -> {
+                        Text(
+                            connectedPeerCount.toString(),
+                            color = Teal,
+                            fontSize = 42.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text("عدد الأجهزة المتصلة في هذه اللحظة. قد يظل العدد صفرًا حتى يقترب هاتف آخر يعمل بالتطبيق.", color = Muted, fontSize = 12.sp, lineHeight = 20.sp)
+                    }
+                }
+                Divider(color = Line)
+                Text("آخر حالة من الخدمة", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(serviceStatus, color = Muted, fontSize = 11.sp, lineHeight = 18.sp)
+            }
+        }
+        Button(
+            onClick = onBack,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(15.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Navy)
+        ) { Text("العودة إلى لوحة الحماية", fontWeight = FontWeight.Bold) }
+    }
+}
+
+@Composable
+private fun FeatureNavigationCard(
+    title: String,
+    status: String,
+    symbol: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier.heightIn(min = 112.dp).clickable(onClick = onClick),
+        color = White,
+        shape = RoundedCornerShape(21.dp),
+        border = BorderStroke(1.dp, if (active) Color(0xFFC8E4D9) else Line),
+        shadowElevation = 1.dp
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(if (active) Mint else SoftBlue),
+                    contentAlignment = Alignment.Center
+                ) { Text(symbol, color = if (active) Teal else Blue, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.weight(1f))
+                Text("‹", color = Teal, fontSize = 22.sp)
+            }
+            Text(title, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+            Text(status, color = if (active) Teal else Muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun QuickStartStep(number: String, title: String, description: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(28.dp).clip(CircleShape).background(Mint), contentAlignment = Alignment.Center) {
+            Text(number, color = Teal, fontSize = 12.sp, fontWeight = FontWeight.Black)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(description, color = Muted, fontSize = 10.sp, lineHeight = 16.sp)
+        }
     }
 }
 
@@ -744,20 +805,41 @@ private fun HeaderBlock(subtitle: String) {
 
 @Composable
 private fun HeroEmergencyCard(protected: Boolean, onSos: () -> Unit) {
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Brush.linearGradient(listOf(Navy, NavySoft)))) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+    Box(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(30.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF0E4038), Color(0xFF176B5C), Color(0xFF27877A))))
+    ) {
+        Column(Modifier.padding(21.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).background(if (protected) Color(0xFF5ED0B2) else Gold, CircleShape))
-                Text(if (protected) "بعض مسارات الحماية مفعّلة" else "جاهز للإعداد", color = Color(0xFFD6E3EC), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Surface(color = Color(0x2BFFFFFF), shape = CircleShape) {
+                    Text("MIMO  •  PERSONAL SAFETY", color = Color(0xFFE7F5EF), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp))
+                }
                 Spacer(Modifier.weight(1f))
-                Text("PERSONAL SAFETY", color = Gold, fontSize = 9.sp, letterSpacing = 1.sp)
+                Box(Modifier.size(10.dp).clip(CircleShape).background(if (protected) Color(0xFF8DE2B9) else Gold))
             }
-            Text("لست وحدك\nوقت الطوارئ.", color = White, fontSize = 27.sp, lineHeight = 35.sp, fontWeight = FontWeight.ExtraBold)
-            Text("أرسل استغاثة يدوية، أو فعّل الحماية التلقائية بالسقوط والصوت.", color = Color(0xFFC1D0DC), fontSize = 12.sp, lineHeight = 19.sp)
-            Button(onClick = onSos, modifier = Modifier.fillMaxWidth().height(58.dp), shape = RoundedCornerShape(17.dp), colors = ButtonDefaults.buttonColors(containerColor = Danger)) {
-                Text("طلب المساعدة الآن  •  SOS", color = White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+            Text("حمايتك أقرب\nمما تتخيل.", color = White, fontSize = 29.sp, lineHeight = 37.sp, fontWeight = FontWeight.Black)
+            Text(
+                if (protected) "هناك مسارات حماية مفعّلة على هاتفك. يمكنك طلب المساعدة فورًا أو مراجعة إعدادات الحماية." else "جهّز وسائل الحماية، واحتفظ بزر الاستغاثة جاهزًا للاستخدام وقت الحاجة.",
+                color = Color(0xFFD8EEE6), fontSize = 12.sp, lineHeight = 20.sp
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (protected) "الحماية قيد التشغيل" else "ابدأ إعداد الحماية", color = Color(0xFFE5F4ED), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text(if (protected) "ACTIVE" else "READY", color = Color(0xFFBFE9D7), fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
             }
-            Text("استخدم زر الاستغاثة عند الحاجة الفعلية فقط", color = Color(0xFFB9C9D6), fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Button(
+                onClick = onSos,
+                modifier = Modifier.fillMaxWidth().height(60.dp),
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE45B62), contentColor = White),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+            ) {
+                Text("طلب المساعدة الآن", fontSize = 16.sp, fontWeight = FontWeight.Black)
+                Spacer(Modifier.width(8.dp))
+                Text("SOS", fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+            }
+            Text("استخدم الاستغاثة اليدوية عند الحاجة الفعلية فقط", color = Color(0xFFD2E8DF), fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
     }
 }
