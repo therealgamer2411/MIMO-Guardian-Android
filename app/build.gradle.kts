@@ -1,4 +1,5 @@
 import java.net.HttpURLConnection
+import java.security.MessageDigest
 import java.net.URL
 import java.util.Base64
 import java.util.zip.CRC32C
@@ -186,7 +187,7 @@ val prepareBundledVoiceModels by tasks.registering {
         val yamnet = File(voiceRoot, "yamnet.tflite")
         val yamnetSha256 = "4d8b4a53282dc83ef04e3e7dbc4fbc98082e34e44ed798e16c3a0cdd4c584faf"
         fun sha256(file: File): String {
-            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val digest = MessageDigest.getInstance("SHA-256")
             file.inputStream().buffered().use { input ->
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
@@ -195,7 +196,7 @@ val prepareBundledVoiceModels by tasks.registering {
                     digest.update(buffer, 0, count)
                 }
             }
-            return digest.digest().joinToString("") { "%02x".format(it) }
+            return digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
         }
         if (!yamnet.isFile || yamnet.length() != 4_126_810L ||
             runCatching { sha256(yamnet) != yamnetSha256 }.getOrDefault(true)
