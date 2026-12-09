@@ -11,14 +11,14 @@ import java.io.Closeable
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
 /**
  * Owns the only microphone session and fans the same PCM frames out to Moonshine
- * (speech) and YAMNet (acoustic events). This deliberately replaces MicTranscriber
- * in Guardian because MicTranscriber owns its private capture stream and does not
- * expose raw PCM to a second on-device model.
+ * (speech) and YAMNet (acoustic events). Native resources are only released after
+ * the capture thread has exited, because Moonshine.addAudio() is synchronous.
  */
 internal class SharedAudioTranscriber(
     context: Context,
@@ -33,6 +33,7 @@ internal class SharedAudioTranscriber(
 ) : Closeable {
     private val appContext = context.applicationContext
     private val running = AtomicBoolean(false)
+    private val cleanupStarted = AtomicBoolean(false)
     private val acousticPending = AtomicBoolean(false)
     private val acousticWorker: ExecutorService = Executors.newSingleThreadExecutor { task ->
         Thread(task, "mimo-yamnet-inference").apply { isDaemon = true }
@@ -95,11 +96,7 @@ internal class SharedAudioTranscriber(
             }
         } catch (error: Throwable) {
             running.set(false)
-            releaseCapture()
-            runCatching { transcriber?.close() }
-            transcriber = null
-            runCatching { yamnet?.close() }
-            yamnet = null
+            stop()
             throw error
         }
     }
@@ -137,6 +134,8 @@ internal class SharedAudioTranscriber(
 
     private fun captureLoop(audioRecord: AudioRecord, inputRate: Int) {
         val shortBuffer = ShortArray(max(1_600, inputRate / 10))
+        val resampler = if (inputRate == TARGET_RATE) null
+            else StreamingLinearResampler(inputRate, TARGET_RATE)
         try {
             while (running.get() && !Thread.currentThread().isInterrupted) {
                 val count = audioRecord.read(shortBuffer, 0, shortBuffer.size, AudioRecord.READ_BLOCKING)
@@ -146,7 +145,7 @@ internal class SharedAudioTranscriber(
                 if (count == 0) continue
 
                 val source = FloatArray(count) { shortBuffer[it] / 32768.0f }
-                val pcm16k = if (inputRate == TARGET_RATE) source else resampleLinear(source, inputRate)
+                val pcm16k = resampler?.process(source) ?: source
                 if (pcm16k.isEmpty()) continue
 
                 // Both models receive the same captured samples; no second AudioRecord is opened.
@@ -208,26 +207,51 @@ internal class SharedAudioTranscriber(
         }
     }
 
-    private fun resampleLinear(input: FloatArray, sourceRate: Int): FloatArray {
-        if (input.size < 2) return FloatArray(0)
-        val outputCount = (input.size.toLong() * TARGET_RATE / sourceRate).toInt()
-        if (outputCount <= 0) return FloatArray(0)
-        return FloatArray(outputCount) { index ->
-            val position = index.toDouble() * sourceRate / TARGET_RATE
-            val left = position.toInt().coerceIn(0, input.lastIndex - 1)
-            val fraction = (position - left).toFloat()
-            input[left] * (1f - fraction) + input[left + 1] * fraction
+    /**
+     * Stop the recorder first. If native speech inference does not return quickly,
+     * hand cleanup to a daemon waiter instead of closing a Transcriber still in use.
+     * This keeps the caller responsive without risking a native use-after-close.
+     */
+    fun stop() {
+        if (!cleanupStarted.compareAndSet(false, true)) return
+        running.set(false)
+
+        val activeRecorder = recorder
+        recorder = null
+        runCatching {
+            if (activeRecorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) activeRecorder.stop()
         }
+
+        val thread = captureThread
+        captureThread = null
+        if (thread != null && thread !== Thread.currentThread()) {
+            runCatching { thread.join(CAPTURE_JOIN_TIMEOUT_MS) }
+            if (thread.isAlive) {
+                Thread({
+                    try {
+                        thread.join()
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    } finally {
+                        releaseAndClose(activeRecorder)
+                    }
+                }, "mimo-audio-deferred-cleanup").apply {
+                    isDaemon = true
+                    start()
+                }
+                return
+            }
+        }
+        releaseAndClose(activeRecorder)
     }
 
-    fun stop() {
-        if (!running.getAndSet(false) && recorder == null && transcriber == null) return
-        releaseCapture()
+    private fun releaseAndClose(activeRecorder: AudioRecord?) {
+        runCatching { activeRecorder?.release() }
         runCatching { transcriber?.stop() }
         runCatching { transcriber?.close() }
         transcriber = null
-        // Queue model disposal behind any in-flight inference to avoid closing native
-        // MediaPipe handles while classify() is still executing.
+
+        // Queue model disposal behind any in-flight inference before shutting the worker down.
         runCatching {
             acousticWorker.execute {
                 runCatching { yamnet?.close() }
@@ -235,29 +259,16 @@ internal class SharedAudioTranscriber(
             }
         }
         acousticWorker.shutdown()
-        runCatching { acousticWorker.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS) }
+        runCatching { acousticWorker.awaitTermination(ACOUSTIC_CLOSE_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
         evidenceWindow.reset()
-    }
-
-    private fun releaseCapture() {
-        val activeRecorder = recorder
-        recorder = null
-        runCatching {
-            if (activeRecorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) activeRecorder.stop()
-        }
-        val thread = captureThread
-        captureThread = null
-        if (thread != null && thread !== Thread.currentThread()) {
-            runCatching { thread.join(1_000) }
-            if (thread.isAlive) thread.interrupt()
-        }
-        runCatching { activeRecorder?.release() }
     }
 
     override fun close() = stop()
 
     companion object {
         private const val TARGET_RATE = 16_000
+        private const val CAPTURE_JOIN_TIMEOUT_MS = 2_000L
+        private const val ACOUSTIC_CLOSE_TIMEOUT_MS = 2_000L
         private const val ACOUSTIC_CALLBACK_COOLDOWN_MS = 12_000L
         private val DISTRESS_KEYTERMS = listOf(
             "الحقوني", "الحقني", "حد يلحقني", "ساعدوني", "ساعدني",
