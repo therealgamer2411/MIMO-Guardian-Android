@@ -51,8 +51,14 @@ class FallDetectionEngine(
     /** Gyroscope magnitude in rad/s. A stale gyro sample is ignored by the fusion stage. */
     fun onGyroscope(x: Float, y: Float, z: Float, elapsedMs: Long) {
         require(elapsedMs >= 0)
+        // Sensor callbacks can be delayed or reordered under scheduler pressure. Never let
+        // an older gyro sample overwrite newer rotational evidence or make it look fresh.
+        val previous = lastGyroscopeAt
+        if (previous != null && elapsedMs <= previous) return
+        val magnitude = sqrt(x.toDouble() * x.toDouble() + y.toDouble() * y.toDouble() + z.toDouble() * z.toDouble())
+        if (!magnitude.isFinite()) return
         gyroscopeObserved = true
-        angularVelocity = sqrt(x.toDouble() * x.toDouble() + y.toDouble() * y.toDouble() + z.toDouble() * z.toDouble())
+        angularVelocity = magnitude
         lastGyroscopeAt = elapsedMs
         if (impactAt != null) peakAngularVelocity = maxOf(peakAngularVelocity, angularVelocity)
     }
