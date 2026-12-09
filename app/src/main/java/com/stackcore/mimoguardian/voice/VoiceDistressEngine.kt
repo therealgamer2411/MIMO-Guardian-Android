@@ -44,8 +44,8 @@ class VoiceDistressEngine(
     @Throws(IOException::class)
     fun start(
         moonshineModelRootPath: String,
-        speakerSpeechModelPath: String,
-        speakerModelPath: String,
+        speakerSpeechModelPath: String?,
+        speakerModelPath: String?,
         enroll: Boolean
     ) {
         stop()
@@ -56,12 +56,16 @@ class VoiceDistressEngine(
             // Speaker verification is an optional aid, never a prerequisite for SOS.
             // If a device cannot load the Vosk speaker assets, Arabic phrase recognition
             // must still start and remain capable of raising an emergency.
-            runCatching {
-                speakerSpeechModel = Model(speakerSpeechModelPath)
-                speakerModel = SpeakerModel(speakerModelPath)
-            }.onFailure {
-                releaseSpeakerModels()
-                onStatus("بصمة الصوت غير متاحة حاليًا؛ ستظل الاستغاثة الصوتية تعمل دونها.")
+            if (!speakerSpeechModelPath.isNullOrBlank() && !speakerModelPath.isNullOrBlank()) {
+                runCatching {
+                    speakerSpeechModel = Model(speakerSpeechModelPath)
+                    speakerModel = SpeakerModel(speakerModelPath)
+                }.onFailure {
+                    releaseSpeakerModels()
+                    onStatus("بصمة الصوت غير متاحة حاليًا؛ ستظل الاستغاثة الصوتية تعمل دونها.")
+                }
+            } else {
+                onStatus("بصمة الصوت اختيارية وغير متاحة؛ ستظل الاستغاثة الصوتية تعمل.")
             }
             val executor = Executors.newSingleThreadExecutor { runnable ->
                 Thread(runnable, "mimo-speaker-verify").apply { isDaemon = true }
