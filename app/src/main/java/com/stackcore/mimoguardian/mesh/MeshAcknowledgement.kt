@@ -17,22 +17,24 @@ data class MeshAcknowledgement(
     val sosId: String,
     val revision: Long,
     val acknowledgedAtEpochMs: Long,
-    val receiverId: String
+    val receiverId: String,
+    val targetOriginId: String?
 )
 
 object MeshAcknowledgementCodec {
-    private const val VERSION = 1
+    private const val VERSION = 2
     private const val TYPE = "ack"
     private const val MAX_BYTES = 8 * 1024
 
-    fun canonicalBytes(sosId: String, revision: Long, acknowledgedAtEpochMs: Long, receiverId: String): ByteArray =
+    fun canonicalBytes(sosId: String, revision: Long, acknowledgedAtEpochMs: Long, receiverId: String, targetOriginId: String? = null, version: Int = VERSION): ByteArray =
         JSONObject()
-            .put("v", VERSION)
+            .put("v", version)
             .put("type", TYPE)
             .put("sosId", sosId)
             .put("revision", revision)
             .put("acknowledgedAt", acknowledgedAtEpochMs)
             .put("receiverId", receiverId)
+            .apply { if (version >= 2) put("targetOriginId", requireNotNull(targetOriginId)) }
             .toString()
             .toByteArray(Charsets.UTF_8)
 
@@ -40,14 +42,16 @@ object MeshAcknowledgementCodec {
         sosId: String,
         revision: Long,
         acknowledgedAtEpochMs: Long,
-        crypto: GuardianCrypto
+        crypto: GuardianCrypto,
+        targetOriginId: String
     ): ByteArray {
         require(sosId.isNotBlank())
         require(revision >= 0)
         require(acknowledgedAtEpochMs >= 0)
+        require(targetOriginId.isNotBlank())
         val publicKey = crypto.signingPublicKey()
         val receiverId = fingerprint(publicKey)
-        val signature = crypto.sign(canonicalBytes(sosId, revision, acknowledgedAtEpochMs, receiverId)).signature
+        val signature = crypto.sign(canonicalBytes(sosId, revision, acknowledgedAtEpochMs, receiverId, targetOriginId)).signature
         return JSONObject()
             .put("v", VERSION)
             .put("type", TYPE)
@@ -55,6 +59,7 @@ object MeshAcknowledgementCodec {
             .put("revision", revision)
             .put("acknowledgedAt", acknowledgedAtEpochMs)
             .put("receiverId", receiverId)
+            .put("targetOriginId", targetOriginId)
             .put("publicKey", Base64.getEncoder().encodeToString(publicKey))
             .put("signature", Base64.getEncoder().encodeToString(signature))
             .toString()
@@ -70,14 +75,17 @@ object MeshAcknowledgementCodec {
     fun decodeAndVerify(bytes: ByteArray): MeshAcknowledgement {
         require(bytes.size in 1..MAX_BYTES) { "Invalid acknowledgement size" }
         val json = JSONObject(bytes.toString(Charsets.UTF_8))
-        require(json.getInt("v") == VERSION && json.getString("type") == TYPE) {
+        val version = json.getInt("v")
+        require(version in 1..VERSION && json.getString("type") == TYPE) {
             "Unsupported acknowledgement"
         }
         val sosId = json.getString("sosId")
         val revision = json.getLong("revision")
         val acknowledgedAt = json.getLong("acknowledgedAt")
         val receiverId = json.getString("receiverId")
+        val targetOriginId = if (version >= 2) json.getString("targetOriginId") else null
         require(sosId.isNotBlank() && revision >= 0 && acknowledgedAt >= 0)
+        require(version == 1 || !targetOriginId.isNullOrBlank())
         val publicKeyBytes = Base64.getDecoder().decode(json.getString("publicKey"))
         val signatureBytes = Base64.getDecoder().decode(json.getString("signature"))
         require(publicKeyBytes.size <= 4096 && signatureBytes.size <= 1024)
@@ -85,9 +93,9 @@ object MeshAcknowledgementCodec {
         val publicKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(publicKeyBytes))
         val verifier = Signature.getInstance("SHA256withECDSA")
         verifier.initVerify(publicKey)
-        verifier.update(canonicalBytes(sosId, revision, acknowledgedAt, receiverId))
+        verifier.update(canonicalBytes(sosId, revision, acknowledgedAt, receiverId, targetOriginId, version))
         require(verifier.verify(signatureBytes)) { "Invalid acknowledgement signature" }
-        return MeshAcknowledgement(sosId, revision, acknowledgedAt, receiverId)
+        return MeshAcknowledgement(sosId, revision, acknowledgedAt, receiverId, targetOriginId)
     }
 
     private fun fingerprint(publicKeyX509: ByteArray): String =

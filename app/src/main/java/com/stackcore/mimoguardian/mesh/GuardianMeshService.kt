@@ -688,7 +688,23 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             if (MeshAcknowledgementCodec.isAcknowledgement(bytes)) {
                 runCatching { MeshAcknowledgementCodec.decodeAndVerify(bytes) }
                     .onSuccess { ack ->
-                        updateServiceNotification("تم تأكيد استلام البلاغ ${ack.sosId.take(8)} من جهاز قريب")
+                        val localOriginId = EmergencyEnvelopeAuthenticator(GuardianCrypto()).localOriginId()
+                        val app = application as GuardianApplication
+                        val localIncident = app.emergencyRepository.get(ack.sosId)
+                        val matchesLocalIncident =
+                            ack.targetOriginId == localOriginId &&
+                                localIncident != null &&
+                                localIncident.originId == localOriginId &&
+                                localIncident.revision == ack.revision
+
+                        if (matchesLocalIncident) {
+                            updateServiceNotification(
+                                "استلم جهاز قريب البلاغ ${ack.sosId.take(8)} — الإصدار ${ack.revision} (تأكيد مباشر فقط)"
+                            )
+                        } else {
+                            // Do not accept receipts for unknown, stale, or foreign incidents.
+                            updateServiceNotification("تم تجاهل تأكيد لا يطابق بلاغًا محليًا")
+                        }
                     }
                     .onFailure { error ->
                         updateServiceNotification("تم تجاهل تأكيد غير صالح: ${error.message ?: "خطأ تحقق"}")
@@ -711,7 +727,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                         packet.sosId,
                         packet.revision,
                         System.currentTimeMillis(),
-                        GuardianCrypto()
+                        GuardianCrypto(),
+                        packet.originId
                     )
                 }.getOrNull() ?: return@launch
                 transport.sendTo(endpointId, ackBytes)
