@@ -93,7 +93,7 @@ val prepareBundledVoiceModels by tasks.registering {
                 target.delete()
                 val partial = File(moonshineDirectory, model.name + ".part")
                 partial.delete()
-                val connection = (URL("$moonshineBase/\${model.name}").openConnection() as HttpURLConnection).apply {
+                val connection = (URL("$moonshineBase/${model.name}").openConnection() as HttpURLConnection).apply {
                     connectTimeout = 30_000
                     readTimeout = 180_000
                     instanceFollowRedirects = true
@@ -101,24 +101,24 @@ val prepareBundledVoiceModels by tasks.registering {
                 try {
                     connection.connect()
                     check(connection.responseCode in 200..299) {
-                        "Moonshine model download failed for \${model.name}: HTTP \${connection.responseCode}"
+                        "Moonshine model download failed for ${model.name}: HTTP ${connection.responseCode}"
                     }
                     connection.inputStream.use { input ->
                         partial.outputStream().buffered().use { output -> input.copyTo(output) }
                     }
                     check(valid(partial)) {
-                        "Moonshine model integrity check failed for \${model.name}"
+                        "Moonshine model integrity check failed for ${model.name}"
                     }
                     check(partial.renameTo(target)) {
-                        "Could not finalize Moonshine model file \${model.name}"
+                        "Could not finalize Moonshine model file ${model.name}"
                     }
-                    logger.lifecycle("Bundled Moonshine Arabic model file: \${model.name} (\${target.length()} bytes)")
+                    logger.lifecycle("Bundled Moonshine Arabic model file: ${model.name} (${target.length()} bytes)")
                 } finally {
                     connection.disconnect()
                     partial.delete()
                 }
             } else {
-                logger.lifecycle("Using cached Moonshine Arabic model file: \${model.name}")
+                logger.lifecycle("Using cached Moonshine Arabic model file: ${model.name}")
             }
         }
 
@@ -154,7 +154,7 @@ val prepareBundledVoiceModels by tasks.registering {
                 }.getOrDefault(false)
             }
             if (isValid(target)) {
-                logger.lifecycle("Using bundled speaker model archive: \${model.fileName}")
+                logger.lifecycle("Using bundled speaker model archive: ${model.fileName}")
             } else {
                 target.delete()
                 val partial = File(voiceRoot, model.fileName + ".part")
@@ -167,14 +167,14 @@ val prepareBundledVoiceModels by tasks.registering {
                 try {
                     connection.connect()
                     check(connection.responseCode in 200..299) {
-                        "Vosk speaker model download failed for \${model.fileName}: HTTP \${connection.responseCode}"
+                        "Vosk speaker model download failed for ${model.fileName}: HTTP ${connection.responseCode}"
                     }
                     connection.inputStream.use { input ->
                         partial.outputStream().buffered().use { output -> input.copyTo(output) }
                     }
-                    check(isValid(partial)) { "Downloaded Vosk speaker model is incomplete: \${model.fileName}" }
-                    check(partial.renameTo(target)) { "Could not finalize Vosk speaker model: \${model.fileName}" }
-                    logger.lifecycle("Bundled speaker model archive: \${model.fileName} (\${target.length()} bytes)")
+                    check(isValid(partial)) { "Downloaded Vosk speaker model is incomplete: ${model.fileName}" }
+                    check(partial.renameTo(target)) { "Could not finalize Vosk speaker model: ${model.fileName}" }
+                    logger.lifecycle("Bundled speaker model archive: ${model.fileName} (${target.length()} bytes)")
                 } finally {
                     connection.disconnect()
                     partial.delete()
