@@ -23,6 +23,7 @@ import com.stackcore.mimoguardian.dispatch.EmergencyDispatchClient
 import com.stackcore.mimoguardian.dispatch.GuardianProfileStore
 import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
 import com.stackcore.mimoguardian.security.GuardianCrypto
+import com.stackcore.mimoguardian.sensor.FallCountdownRecovery
 import com.stackcore.mimoguardian.sensor.GuardianSensorMonitor
 import com.stackcore.mimoguardian.sensor.PossibleFallCandidate
 import com.stackcore.mimoguardian.platform.GuardianLocationTracker
@@ -105,6 +106,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private fun startRelay() {
         if (::transport.isInitialized) {
             transport.start()
+            restorePendingFallCountdown()
             return
         }
         val notification = serviceNotification("شبكة الاستغاثة قيد التشغيل")
@@ -172,6 +174,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 )
             }
         }
+        restorePendingFallCountdown()
     }
 
     private fun startFallMonitoring() {
@@ -213,13 +216,65 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     /** Fall is an independent emergency trigger: no microphone, speech, or owner voiceprint is required. */
     private fun onPossibleFall(candidate: PossibleFallCandidate) {
         if (pendingFallJob?.isActive == true || activeIncident?.status == EmergencyStatus.ACTIVE) return
+        val startedAt = System.currentTimeMillis()
+        persistPendingFallCandidate(candidate, startedAt)
+        scheduleFallPublication(candidate, startedAt)
+    }
+
+    /**
+     * Recover a pending confirmation after Android recreates the foreground service.
+     * The persisted wall-clock timestamp keeps the original cancellation window rather
+     * than silently restarting a fresh 20-second countdown.
+     */
+    private fun restorePendingFallCountdown() {
+        if (pendingFallJob?.isActive == true) return
+        val prefs = runtimePrefs()
+        if (!prefs.getBoolean(KEY_FALL_PENDING, false)) return
+
+        val startedAt = prefs.getLong(KEY_FALL_STARTED_AT, 0L)
+        val remaining = FallCountdownRecovery.remainingMillis(startedAt, System.currentTimeMillis())
+        if (remaining == null) {
+            stopFallWarningAlarm()
+            clearFallPendingState()
+            notificationManager.cancel(FALL_NOTIFICATION_ID)
+            updateServiceNotification("تم تنظيف إنذار سقوط قديم غير مكتمل؛ لم يتم إرسال بلاغ قديم بعد انتهاء فترة الاستعادة.")
+            return
+        }
+
+        val candidate = PossibleFallCandidate(
+            impactAtElapsedMs = prefs.getLong(KEY_FALL_IMPACT_ELAPSED, 0L),
+            detectedAtElapsedMs = prefs.getLong(KEY_FALL_DETECTED_ELAPSED, 0L),
+            confidence = prefs.getFloat(KEY_FALL_CONFIDENCE, 0.78f).toDouble().coerceIn(0.0, 1.0),
+            peakImpactG = prefs.getFloat(KEY_FALL_PEAK_IMPACT_G, 3.0f).toDouble().coerceAtLeast(0.0),
+            peakAngularVelocityRadPerSec = prefs.getFloat(KEY_FALL_PEAK_ROTATION, 0f).toDouble().coerceAtLeast(0.0),
+            freeFallDurationMs = prefs.getLong(KEY_FALL_FREEFALL_MS, 0L).coerceAtLeast(0L),
+            stillnessDurationMs = prefs.getLong(KEY_FALL_STILLNESS_MS, 0L).coerceAtLeast(0L)
+        )
+        updateServiceNotification("تمت استعادة عدّاد سقوط لم يكتمل بعد إعادة تشغيل خدمة الحماية.")
+        scheduleFallPublication(candidate, startedAt)
+    }
+
+    private fun persistPendingFallCandidate(candidate: PossibleFallCandidate, startedAt: Long) {
         runtimePrefs().edit()
             .putBoolean(KEY_FALL_PENDING, true)
-            .putLong(KEY_FALL_STARTED_AT, System.currentTimeMillis())
+            .putLong(KEY_FALL_STARTED_AT, startedAt)
+            .putLong(KEY_FALL_IMPACT_ELAPSED, candidate.impactAtElapsedMs)
+            .putLong(KEY_FALL_DETECTED_ELAPSED, candidate.detectedAtElapsedMs)
+            .putFloat(KEY_FALL_CONFIDENCE, candidate.confidence.toFloat())
+            .putFloat(KEY_FALL_PEAK_IMPACT_G, candidate.peakImpactG.toFloat())
+            .putFloat(KEY_FALL_PEAK_ROTATION, candidate.peakAngularVelocityRadPerSec.toFloat())
+            .putLong(KEY_FALL_FREEFALL_MS, candidate.freeFallDurationMs)
+            .putLong(KEY_FALL_STILLNESS_MS, candidate.stillnessDurationMs)
             .apply()
-        showFallCountdown(candidate)
+    }
+
+    private fun scheduleFallPublication(candidate: PossibleFallCandidate, startedAt: Long) {
+        if (pendingFallJob?.isActive == true) return
+        val remaining = FallCountdownRecovery.remainingMillis(startedAt, System.currentTimeMillis())
+            ?: return
+        showFallCountdown(candidate, remaining)
         pendingFallJob = serviceScope.launch {
-            delay(FALL_CONFIRMATION_WINDOW_MS)
+            if (remaining > 0L) delay(remaining)
             stopFallWarningAlarm()
             clearFallPendingState()
             if (!isActive || !::router.isInitialized) return@launch
@@ -233,27 +288,27 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 return@launch
             }
             try {
-            val now = System.currentTimeMillis()
-            val initialLocation = prepareInitialLocation()
-            // Do not route fall events through VoiceDistressEngine or biometric checks.
-            val packet = EmergencyPacketFactory(
-                EmergencyEnvelopeAuthenticator(GuardianCrypto())
-            ).possibleFall(now, initialLocation)
-            val published = router.publish(packet, now)
-            if (published) {
-                activeIncident = packet
-                startIncidentLocationTracking()
-                dispatchCloudReport(
-                    packet,
-                    "Sensor fusion detected free-fall (${candidate.freeFallDurationMs}ms), impact ${"%.2f".format(candidate.peakImpactG)}g, peak rotation ${"%.2f".format(candidate.peakAngularVelocityRadPerSec)}rad/s, then ${candidate.stillnessDurationMs}ms stillness. Heuristic score: ${(candidate.confidence * 100).toInt()}%. No cancellation was received."
+                val now = System.currentTimeMillis()
+                val initialLocation = prepareInitialLocation()
+                // Do not route fall events through VoiceDistressEngine or biometric checks.
+                val packet = EmergencyPacketFactory(
+                    EmergencyEnvelopeAuthenticator(GuardianCrypto())
+                ).possibleFall(now, initialLocation)
+                val published = router.publish(packet, now)
+                if (published) {
+                    activeIncident = packet
+                    startIncidentLocationTracking()
+                    dispatchCloudReport(
+                        packet,
+                        "Sensor fusion detected free-fall (${candidate.freeFallDurationMs}ms), impact ${"%.2f".format(candidate.peakImpactG)}g, peak rotation ${"%.2f".format(candidate.peakAngularVelocityRadPerSec)}rad/s, then ${candidate.stillnessDurationMs}ms stillness. Heuristic score: ${(candidate.confidence * 100).toInt()}%. No cancellation was received."
+                    )
+                }
+                notificationManager.cancel(FALL_NOTIFICATION_ID)
+                updateServiceNotification(
+                    if (published) "تم إرسال استغاثة السقوط — بدأ تحديث الموقع والتمرير عبر Mesh"
+                    else "تعذر إنشاء استغاثة السقوط — تحقق من حالة الشبكة"
                 )
-            }
-            notificationManager.cancel(FALL_NOTIFICATION_ID)
-            updateServiceNotification(
-                if (published) "تم إرسال استغاثة السقوط — بدأ تحديث الموقع والتمرير عبر Mesh"
-                else "تعذر إنشاء استغاثة السقوط — تحقق من حالة الشبكة"
-            )
-            pendingFallJob = null
+                pendingFallJob = null
             } finally {
                 releaseIncidentPublication()
             }
@@ -516,7 +571,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         activeIncident = null
     }
 
-    private fun showFallCountdown(candidate: PossibleFallCandidate) {
+    private fun showFallCountdown(candidate: PossibleFallCandidate, remainingMs: Long) {
         val cancelIntent = Intent(this, GuardianMeshService::class.java).setAction(ACTION_CANCEL_FALL)
         val cancelPendingIntent = PendingIntent.getService(
             this, FALL_CANCEL_REQUEST, cancelIntent,
@@ -525,7 +580,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         val notification = NotificationCompat.Builder(this, FALL_WARNING_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle("هل تعرضت لسقوط؟")
-            .setContentText("اشتباه سقوط (${(candidate.confidence * 100).toInt()}%) — استغاثة بعد 20 ثانية إن لم تُلغِ.")
+            .setContentText("اشتباه سقوط (${(candidate.confidence * 100).toInt()}%) — استغاثة بعد ${((remainingMs + 999L) / 1_000L)} ثانية إن لم تُلغِ.")
             .setStyle(NotificationCompat.BigTextStyle().bigText(
                 "رصد الهاتف تسلسلًا غير معتاد وقد يكون سقوطًا. يصدر الهاتف إنذارًا صوتيًا واهتزازًا قبل إرسال الاستغاثة. إذا كنت بخير اضغط «أنا بخير — إلغاء» الآن. لن تُرسل الاستغاثة إلا بعد انتهاء مهلة التأكيد."
             ))
@@ -571,6 +626,13 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         runtimePrefs().edit()
             .putBoolean(KEY_FALL_PENDING, false)
             .remove(KEY_FALL_STARTED_AT)
+            .remove(KEY_FALL_IMPACT_ELAPSED)
+            .remove(KEY_FALL_DETECTED_ELAPSED)
+            .remove(KEY_FALL_CONFIDENCE)
+            .remove(KEY_FALL_PEAK_IMPACT_G)
+            .remove(KEY_FALL_PEAK_ROTATION)
+            .remove(KEY_FALL_FREEFALL_MS)
+            .remove(KEY_FALL_STILLNESS_MS)
             .apply()
     }
 
@@ -756,6 +818,13 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         const val KEY_VOICE_LAST_ACTIVITY = "voice_last_activity"
         const val KEY_FALL_PENDING = "fall_pending"
         const val KEY_FALL_STARTED_AT = "fall_started_at"
+        private const val KEY_FALL_IMPACT_ELAPSED = "fall_impact_elapsed"
+        private const val KEY_FALL_DETECTED_ELAPSED = "fall_detected_elapsed"
+        private const val KEY_FALL_CONFIDENCE = "fall_confidence"
+        private const val KEY_FALL_PEAK_IMPACT_G = "fall_peak_impact_g"
+        private const val KEY_FALL_PEAK_ROTATION = "fall_peak_rotation"
+        private const val KEY_FALL_FREEFALL_MS = "fall_freefall_ms"
+        private const val KEY_FALL_STILLNESS_MS = "fall_stillness_ms"
         const val KEY_PEER_COUNT = "peer_count"
         const val KEY_LAST_STATUS = "last_status"
         private const val SERVICE_CHANNEL = "guardian_mesh_service"
@@ -763,7 +832,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         private const val FALL_WARNING_CHANNEL = "mimo_fall_warning"
         private const val SERVICE_NOTIFICATION_ID = 4101
         private const val FALL_NOTIFICATION_ID = 4102
-        private const val FALL_CONFIRMATION_WINDOW_MS = 20_000L
+        private const val FALL_CONFIRMATION_WINDOW_MS = FallCountdownRecovery.CONFIRMATION_WINDOW_MS
         private const val RELAY_RETRY_INTERVAL_MS = 30_000L
         private const val FALL_CANCEL_REQUEST = 4103
     }
