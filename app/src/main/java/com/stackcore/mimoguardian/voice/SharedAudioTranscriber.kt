@@ -217,10 +217,16 @@ internal class SharedAudioTranscriber(
         runCatching { transcriber?.stop() }
         runCatching { transcriber?.close() }
         transcriber = null
+        // Queue model disposal behind any in-flight inference to avoid closing native
+        // MediaPipe handles while classify() is still executing.
+        runCatching {
+            acousticWorker.execute {
+                runCatching { yamnet?.close() }
+                yamnet = null
+            }
+        }
         acousticWorker.shutdown()
-        runCatching { acousticWorker.awaitTermination(750, java.util.concurrent.TimeUnit.MILLISECONDS) }
-        runCatching { yamnet?.close() }
-        yamnet = null
+        runCatching { acousticWorker.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS) }
         evidenceWindow.reset()
     }
 
