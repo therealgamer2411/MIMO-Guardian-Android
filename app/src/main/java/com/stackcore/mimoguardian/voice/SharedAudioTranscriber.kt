@@ -8,6 +8,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import java.io.Closeable
+import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -48,8 +49,10 @@ internal class SharedAudioTranscriber(
         check(running.compareAndSet(false, true)) { "Shared audio pipeline is already running." }
         try {
             onStatus("تحميل محرك فهم الكلام العربي...")
+            val speechModelDirectory = File(modelRootPath, "stt-ar-2")
+                .takeIf { it.isDirectory } ?: File(modelRootPath)
             val speech = Transcriber()
-            speech.loadFromFiles(modelRootPath, JNI.MOONSHINE_MODEL_ARCH_TINY_STREAMING)
+            speech.loadFromFiles(speechModelDirectory.absolutePath, JNI.MOONSHINE_MODEL_ARCH_TINY_STREAMING)
             if (useDistressKeyterms) speech.setKeyterms(DISTRESS_KEYTERMS)
             speech.addListener { event ->
                 if (!running.get()) return@addListener
