@@ -1,5 +1,7 @@
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Base64
+import java.util.zip.CRC32C
 import java.util.zip.ZipFile
 
 plugins {
@@ -38,18 +40,106 @@ android {
 
 val prepareBundledVoiceModels by tasks.registering {
     group = "build setup"
-    description = "Downloads and validates offline voice models that are packaged inside the APK."
+    description = "Downloads and validates offline Arabic voice models that are packaged inside the APK."
     outputs.dir(bundledVoiceAssets)
+
     doLast {
-        val destination = bundledVoiceAssets.get().dir("voice_models").asFile
-        destination.mkdirs()
+        val voiceRoot = bundledVoiceAssets.get().dir("voice_models").asFile
+        check(voiceRoot.mkdirs() || voiceRoot.isDirectory)
+
+        // Moonshine's Arabic Tiny Streaming model (all eight files are pinned by size + CRC32C).
+        val moonshineDirectory = File(voiceRoot, "moonshine-ar/stt-ar-2")
+        check(moonshineDirectory.mkdirs() || moonshineDirectory.isDirectory)
+        val moonshineBase = "https://download.moonshine.ai/model/tiny-streaming-ar/quantized_26_08_24"
+        data class ModelFile(val name: String, val bytes: Long, val crc32cBase64: String)
+        val moonshineFiles = listOf(
+            ModelFile("adapter.ort", 1_318_472L, "Ba/M3A=="),
+            ModelFile("cross_kv.ort", 1_288_120L, "BXUe/w=="),
+            ModelFile("decoder_kv.ort", 19_717_336L, "s5bwZA=="),
+            ModelFile("encoder.ort", 7_772_792L, "6tp7Mg=="),
+            ModelFile("frontend.model.ort", 23_176L, "lLmrsA=="),
+            ModelFile("frontend.weights.ort", 2_093_280L, "exI8jg=="),
+            ModelFile("streaming_config.json", 509L, "wH/VeA=="),
+            ModelFile("tokenizer.bin", 135_726L, "y80toQ==")
+        )
+
+        fun crc32cBase64(file: File): String {
+            val crc = CRC32C()
+            file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    crc.update(buffer, 0, count)
+                }
+            }
+            val value = crc.value
+            val bytes = byteArrayOf(
+                (value ushr 24).toByte(),
+                (value ushr 16).toByte(),
+                (value ushr 8).toByte(),
+                value.toByte()
+            )
+            return Base64.getEncoder().encodeToString(bytes)
+        }
+
+        moonshineFiles.forEach { model ->
+            val target = File(moonshineDirectory, model.name)
+            fun valid(file: File): Boolean =
+                file.isFile && file.length() == model.bytes &&
+                    runCatching { crc32cBase64(file) == model.crc32cBase64 }.getOrDefault(false)
+
+            if (!valid(target)) {
+                target.delete()
+                val partial = File(moonshineDirectory, model.name + ".part")
+                partial.delete()
+                val connection = (URL("$moonshineBase/\${model.name}").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 30_000
+                    readTimeout = 180_000
+                    instanceFollowRedirects = true
+                }
+                try {
+                    connection.connect()
+                    check(connection.responseCode in 200..299) {
+                        "Moonshine model download failed for \${model.name}: HTTP \${connection.responseCode}"
+                    }
+                    connection.inputStream.use { input ->
+                        partial.outputStream().buffered().use { output -> input.copyTo(output) }
+                    }
+                    check(valid(partial)) {
+                        "Moonshine model integrity check failed for \${model.name}"
+                    }
+                    check(partial.renameTo(target)) {
+                        "Could not finalize Moonshine model file \${model.name}"
+                    }
+                    logger.lifecycle("Bundled Moonshine Arabic model file: \${model.name} (\${target.length()} bytes)")
+                } finally {
+                    connection.disconnect()
+                    partial.delete()
+                }
+            } else {
+                logger.lifecycle("Using cached Moonshine Arabic model file: \${model.name}")
+            }
+        }
+
+        // Vosk is retained only as the local speaker-embedding front-end; Moonshine performs ASR.
         data class ModelArchive(val fileName: String, val url: String, val minimumBytes: Long, val requiredEntry: String)
         val archives = listOf(
-            ModelArchive("vosk-model-ar-mgb2-0.4.zip", "https://alphacephei.com/vosk/models/vosk-model-ar-mgb2-0.4.zip", 250_000_000L, "am/final.mdl"),
-            ModelArchive("vosk-model-spk-0.4.zip", "https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip", 5_000_000L, "final.ext.raw")
+            ModelArchive(
+                "vosk-model-small-ar-tn-0.1-linto.zip",
+                "https://alphacephei.com/vosk/models/vosk-model-small-ar-tn-0.1-linto.zip",
+                100_000_000L,
+                "am/final.mdl"
+            ),
+            ModelArchive(
+                "vosk-model-spk-0.4.zip",
+                "https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip",
+                5_000_000L,
+                "final.ext.raw"
+            )
         )
         archives.forEach { model ->
-            val target = File(destination, model.fileName)
+            val target = File(voiceRoot, model.fileName)
             fun isValid(file: File): Boolean {
                 if (!file.isFile || file.length() < model.minimumBytes) return false
                 return runCatching {
@@ -64,10 +154,10 @@ val prepareBundledVoiceModels by tasks.registering {
                 }.getOrDefault(false)
             }
             if (isValid(target)) {
-                logger.lifecycle("Using bundled voice model: ${model.fileName}")
+                logger.lifecycle("Using bundled speaker model archive: \${model.fileName}")
             } else {
                 target.delete()
-                val partial = File(destination, model.fileName + ".part")
+                val partial = File(voiceRoot, model.fileName + ".part")
                 partial.delete()
                 val connection = (URL(model.url).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 30_000
@@ -77,14 +167,14 @@ val prepareBundledVoiceModels by tasks.registering {
                 try {
                     connection.connect()
                     check(connection.responseCode in 200..299) {
-                        "Voice model download failed for ${model.fileName}: HTTP ${connection.responseCode}"
+                        "Vosk speaker model download failed for \${model.fileName}: HTTP \${connection.responseCode}"
                     }
                     connection.inputStream.use { input ->
                         partial.outputStream().buffered().use { output -> input.copyTo(output) }
                     }
-                    check(isValid(partial)) { "Downloaded voice model is incomplete: ${model.fileName}" }
-                    check(partial.renameTo(target)) { "Could not finalize voice model: ${model.fileName}" }
-                    logger.lifecycle("Bundled voice model ready: ${model.fileName} (${target.length()} bytes)")
+                    check(isValid(partial)) { "Downloaded Vosk speaker model is incomplete: \${model.fileName}" }
+                    check(partial.renameTo(target)) { "Could not finalize Vosk speaker model: \${model.fileName}" }
+                    logger.lifecycle("Bundled speaker model archive: \${model.fileName} (\${target.length()} bytes)")
                 } finally {
                     connection.disconnect()
                     partial.delete()
@@ -109,6 +199,7 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    implementation("ai.moonshine:moonshine-voice:0.1.6")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
