@@ -53,8 +53,16 @@ class VoiceDistressEngine(
         enrollmentVectors.clear()
 
         try {
-            speakerSpeechModel = Model(speakerSpeechModelPath)
-            speakerModel = SpeakerModel(speakerModelPath)
+            // Speaker verification is an optional aid, never a prerequisite for SOS.
+            // If a device cannot load the Vosk speaker assets, Arabic phrase recognition
+            // must still start and remain capable of raising an emergency.
+            runCatching {
+                speakerSpeechModel = Model(speakerSpeechModelPath)
+                speakerModel = SpeakerModel(speakerModelPath)
+            }.onFailure {
+                releaseSpeakerModels()
+                onStatus("بصمة الصوت غير متاحة حاليًا؛ ستظل الاستغاثة الصوتية تعمل دونها.")
+            }
             val executor = Executors.newSingleThreadExecutor { runnable ->
                 Thread(runnable, "mimo-speaker-verify").apply { isDaemon = true }
             }
