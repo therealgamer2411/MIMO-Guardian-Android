@@ -96,8 +96,11 @@ class VoiceDistressEngine(
             pipeline.start()
             onListeningChanged(true)
             onStatus(
-                if (enroll) "الميكروفون يعمل. قل أربع جمل مختلفة، كل جملة لمدة 4-5 ثوانٍ."
-                else "الميكروفون يستمع الآن عبر نموذج عربي محلي؛ لا يتم رفع التسجيل إلى الإنترنت."
+                when {
+                    enroll -> "الميكروفون يعمل. قل أربع جمل مختلفة، كل جملة لمدة 4-5 ثوانٍ."
+                    pipeline.acousticAvailable -> "المراقبة تعمل محليًا: فهم الكلام وتحليل الأصوات من ميكروفون واحد."
+                    else -> "المراقبة تعمل محليًا عبر فهم الكلام؛ مصنف الأصوات غير متاح حاليًا."
+                }
             )
         } catch (error: Exception) {
             running.set(false)
