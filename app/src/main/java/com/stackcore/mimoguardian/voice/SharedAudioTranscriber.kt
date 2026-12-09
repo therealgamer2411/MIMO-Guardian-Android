@@ -78,11 +78,11 @@ internal class SharedAudioTranscriber(
             }
 
             val (audioRecord, sampleRate) = createRecorder()
+            recorder = audioRecord
             audioRecord.startRecording()
             check(audioRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 "تعذر بدء تسجيل الميكروفون."
             }
-            recorder = audioRecord
             captureThread = Thread(
                 { captureLoop(audioRecord, sampleRate) },
                 "mimo-shared-microphone"
