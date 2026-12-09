@@ -44,6 +44,9 @@ internal class SharedAudioTranscriber(
     private var yamnet: YamnetSoundEventClassifier? = null
     private var window = FloatArray(YamnetSoundEventClassifier.WINDOW_SAMPLES)
     private var windowCount = 0
+
+    val acousticAvailable: Boolean
+        get() = yamnet != null
     @Volatile private var lastAcousticCallbackAt = 0L
 
     fun start() {
