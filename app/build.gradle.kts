@@ -244,7 +244,7 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
     implementation("ai.moonshine:moonshine-voice:0.1.6")
-    implementation("com.google.mediapipe:tasks-audio:0.10.26")
+    implementation("com.google.mediapipe:tasks-audio:0.10.35")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
