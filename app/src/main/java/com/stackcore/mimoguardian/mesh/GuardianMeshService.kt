@@ -153,6 +153,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 if (::router.isInitialized) {
                     router.replayPending(System.currentTimeMillis())
                 }
+                persistMeshDiagnostics()
             }
         }
 
@@ -666,6 +667,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     override fun onPeerConnected(endpointId: String) {
+        persistMeshDiagnostics()
         serviceScope.launch {
             if (::router.isInitialized) router.replayPending(System.currentTimeMillis())
         }
@@ -674,11 +676,13 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     override fun onPeerDisconnected(endpointId: String) {
+        persistMeshDiagnostics()
         runtimePrefs().edit().putInt(KEY_PEER_COUNT, if (::transport.isInitialized) transport.connectedPeerCount() else 0).apply()
         updateServiceNotification("شبكة الاستغاثة تعمل — بانتظار أجهزة قريبة")
     }
 
     override fun onBytesReceived(endpointId: String, bytes: ByteArray) {
+        persistMeshDiagnostics()
         serviceScope.launch {
             if (!::router.isInitialized) return@launch
             if (MeshAcknowledgementCodec.isAcknowledgement(bytes)) {
@@ -715,7 +719,27 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         }
     }
 
+    private fun persistMeshDiagnostics() {
+        if (!::transport.isInitialized) return
+        val snapshot = transport.diagnosticsSnapshot()
+        runtimePrefs().edit()
+            .putLong(KEY_MESH_CONNECTION_ATTEMPTS, snapshot.connectionAttempts)
+            .putLong(KEY_MESH_CONNECTIONS_ESTABLISHED, snapshot.connectionsEstablished)
+            .putLong(KEY_MESH_DISCONNECTIONS, snapshot.disconnections)
+            .putLong(KEY_MESH_TX_ACCEPTED, snapshot.payloadSendRequestsAccepted)
+            .putLong(KEY_MESH_TX_FAILED, snapshot.payloadSendRequestFailures)
+            .putLong(KEY_MESH_RX_COUNT, snapshot.payloadsReceived)
+            .putLong(KEY_MESH_TX_BYTES, snapshot.bytesAcceptedForSending)
+            .putLong(KEY_MESH_RX_BYTES, snapshot.bytesReceived)
+            .putLong(KEY_MESH_TX_NO_PEER, snapshot.sendsDroppedWithoutPeer)
+            .putLong(KEY_MESH_LAST_PEER_EVENT, snapshot.lastPeerEventAtEpochMs ?: 0L)
+            .putLong(KEY_MESH_LAST_PAYLOAD, snapshot.lastPayloadAtEpochMs ?: 0L)
+            .putString(KEY_MESH_LAST_ERROR, snapshot.lastError.orEmpty())
+            .apply()
+    }
+
     override fun onTransportError(message: String) {
+        persistMeshDiagnostics()
         runtimePrefs().edit().putInt(KEY_PEER_COUNT, 0).apply()
         updateServiceNotification(message)
     }
@@ -848,6 +872,18 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         private const val KEY_FALL_STILLNESS_MS = "fall_stillness_ms"
         const val KEY_PEER_COUNT = "peer_count"
         const val KEY_LAST_STATUS = "last_status"
+        const val KEY_MESH_CONNECTION_ATTEMPTS = "mesh_connection_attempts"
+        const val KEY_MESH_CONNECTIONS_ESTABLISHED = "mesh_connections_established"
+        const val KEY_MESH_DISCONNECTIONS = "mesh_disconnections"
+        const val KEY_MESH_TX_ACCEPTED = "mesh_tx_accepted"
+        const val KEY_MESH_TX_FAILED = "mesh_tx_failed"
+        const val KEY_MESH_RX_COUNT = "mesh_rx_count"
+        const val KEY_MESH_TX_BYTES = "mesh_tx_bytes"
+        const val KEY_MESH_RX_BYTES = "mesh_rx_bytes"
+        const val KEY_MESH_TX_NO_PEER = "mesh_tx_no_peer"
+        const val KEY_MESH_LAST_PEER_EVENT = "mesh_last_peer_event"
+        const val KEY_MESH_LAST_PAYLOAD = "mesh_last_payload"
+        const val KEY_MESH_LAST_ERROR = "mesh_last_error"
         private const val SERVICE_CHANNEL = "guardian_mesh_service"
         private const val EMERGENCY_CHANNEL = "guardian_emergency_alerts"
         private const val FALL_WARNING_CHANNEL = "mimo_fall_warning"
