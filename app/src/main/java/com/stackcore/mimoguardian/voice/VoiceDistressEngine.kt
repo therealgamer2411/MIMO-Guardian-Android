@@ -102,6 +102,7 @@ class VoiceDistressEngine(
 
         override fun onError(exception: Exception?) {
             if (running.get()) {
+                running.set(false)
                 onListeningChanged(false)
                 onStatus("توقفت المراقبة الصوتية بسبب خطأ: " + (exception?.message ?: "تعذر الوصول إلى الميكروفون"))
             }
