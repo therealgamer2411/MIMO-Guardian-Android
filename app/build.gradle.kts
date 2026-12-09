@@ -203,7 +203,7 @@ val prepareBundledVoiceModels by tasks.registering {
             yamnet.delete()
             val partial = File(voiceRoot, "yamnet.tflite.part")
             partial.delete()
-            val connection = (URL("https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/latest/yamnet.tflite").openConnection() as HttpURLConnection).apply {
+            val connection = (URL("https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 30_000
                 readTimeout = 180_000
                 instanceFollowRedirects = true
