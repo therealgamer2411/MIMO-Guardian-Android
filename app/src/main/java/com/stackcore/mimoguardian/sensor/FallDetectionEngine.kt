@@ -34,6 +34,8 @@ class FallDetectionEngine(
     private var lastGyroscopeAt: Long? = null
     private var angularVelocity = 0.0
     private var gyroscopeObserved = false
+    // True only when a gyro sample belongs to the current fall sequence.
+    private var impactGyroscopeObserved = false
     private var cooldownUntil = 0L
 
     init {
@@ -60,7 +62,11 @@ class FallDetectionEngine(
         gyroscopeObserved = true
         angularVelocity = magnitude
         lastGyroscopeAt = elapsedMs
-        if (impactAt != null) peakAngularVelocity = maxOf(peakAngularVelocity, angularVelocity)
+        val activeImpactAt = impactAt
+        if (activeImpactAt != null && elapsedMs >= activeImpactAt) {
+            impactGyroscopeObserved = true
+            peakAngularVelocity = maxOf(peakAngularVelocity, angularVelocity)
+        }
     }
 
     /** Feed raw accelerometer values in m/s² and a monotonic elapsed-realtime timestamp. */
@@ -95,7 +101,8 @@ class FallDetectionEngine(
                     impactAt = elapsedMs
                     impactFreeFallDuration = duration
                     peakImpactG = magnitudeG
-                    peakAngularVelocity = currentAngularVelocity
+                    impactGyroscopeObserved = gyroFresh
+                    peakAngularVelocity = if (gyroFresh) currentAngularVelocity else 0.0
                     stillnessStartedAt = null
                 }
                 freeFallStartedAt = null
@@ -125,13 +132,13 @@ class FallDetectionEngine(
             val stillFor = elapsedMs - (stillnessStartedAt ?: elapsedMs)
             // Without a gyroscope, wait for the longer accelerometer-only evidence window
             // instead of discarding the candidate at the normal gyro confirmation time.
-            val confirmationStillnessMs = if (gyroscopeObserved) {
+            val confirmationStillnessMs = if (impactGyroscopeObserved) {
                 requiredStillnessMs
             } else {
                 maxOf(requiredStillnessMs, ACCELEROMETER_ONLY_STILLNESS_MS)
             }
             if (stillFor >= confirmationStillnessMs) {
-                val rotationEvidence = if (gyroscopeObserved) {
+                val rotationEvidence = if (impactGyroscopeObserved) {
                     peakAngularVelocity >= MINIMUM_FALL_ROTATION_RAD_PER_SEC
                 } else {
                     // Devices without a gyroscope require a much stronger impact and longer immobility.
@@ -166,6 +173,7 @@ class FallDetectionEngine(
         lastGyroscopeAt = null
         angularVelocity = 0.0
         gyroscopeObserved = false
+        impactGyroscopeObserved = false
         cooldownUntil = 0L
     }
 
@@ -185,7 +193,7 @@ class FallDetectionEngine(
         }
         val stillnessScore = 0.10 + 0.14 * min(1.0, stillnessMs / 4_500.0)
         val accelerometerOnlyBonus = if (
-            !gyroscopeObserved && peakImpactG >= ACCELEROMETER_ONLY_IMPACT_G &&
+            !impactGyroscopeObserved && peakImpactG >= ACCELEROMETER_ONLY_IMPACT_G &&
             stillnessMs >= ACCELEROMETER_ONLY_STILLNESS_MS
         ) 0.15 else 0.0
         return (freeFallScore + impactScore + rotationScore + stillnessScore + accelerometerOnlyBonus)
@@ -199,6 +207,7 @@ class FallDetectionEngine(
         peakImpactG = 0.0
         peakAngularVelocity = 0.0
         stillnessStartedAt = null
+        impactGyroscopeObserved = false
     }
 
     companion object {
