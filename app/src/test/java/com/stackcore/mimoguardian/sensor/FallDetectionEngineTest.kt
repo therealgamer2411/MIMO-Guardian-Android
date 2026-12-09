@@ -32,6 +32,21 @@ class FallDetectionEngineTest {
         sample(engine, 3.5f, 240)
         sample(engine, 1.0f, 300)
         assertNull(sample(engine, 1.0f, 1_300))
+        // The accelerometer-only path must keep waiting, but still reject this weaker impact.
+        assertNull(sample(engine, 1.0f, 8_300))
+    }
+
+    @Test fun accelerometerOnlyDeviceUsesLongerConfirmationWindow() {
+        val engine = FallDetectionEngine(requiredStillnessMs = 1_000)
+        sample(engine, 0.2f, 0)
+        sample(engine, 0.2f, 120)
+        sample(engine, 6.0f, 240)
+        assertNull(sample(engine, 1.0f, 300))
+        // The regular gyro window is not enough on a phone without a gyroscope.
+        assertNull(sample(engine, 1.0f, 1_300))
+        val candidate = sample(engine, 1.0f, 8_300)
+        assertNotNull(candidate)
+        assertTrue((candidate?.confidence ?: 0.0) >= 0.78)
     }
 
     @Test fun rejectsImpactWithoutFreeFall() {
