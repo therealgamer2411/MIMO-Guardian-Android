@@ -272,7 +272,15 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         }
         voiceEngine?.stop()
         voiceEngine = VoiceDistressEngine(applicationContext,
-            onStatus = { updateServiceNotification(it) },
+            onStatus = { status ->
+                if (status.startsWith("توقفت المراقبة الصوتية")) {
+                    runtimePrefs().edit()
+                        .putBoolean(KEY_VOICE_ENABLED, false)
+                        .putBoolean(KEY_VOICE_LISTENING, false)
+                        .apply()
+                }
+                updateServiceNotification(status)
+            },
             onEnrolled = {
                 runtimePrefs().edit().putBoolean(KEY_VOICE_ENROLLED, true).putBoolean(KEY_VOICE_ENABLED, false).apply()
                 updateServiceNotification("اكتمل تسجيل بصمة صوت صاحب الحساب. تبدأ المراقبة الصوتية الآن.")
