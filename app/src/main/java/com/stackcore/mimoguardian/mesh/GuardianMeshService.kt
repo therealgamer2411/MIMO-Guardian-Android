@@ -276,12 +276,14 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         pendingFallJob = serviceScope.launch {
             if (remaining > 0L) delay(remaining)
             stopFallWarningAlarm()
-            clearFallPendingState()
+            // Keep the persisted candidate until the incident is durably published. If the
+            // process dies during publication, service recovery can safely resume the due alert.
             if (!isActive || !::router.isInitialized) return@launch
             incidentRestoreJob?.join()
             // Another SOS source may have fired during the fall countdown. Never create
             // a second incident for the same emergency window.
             if (!reserveIncidentPublication()) {
+                clearFallPendingState()
                 notificationManager.cancel(FALL_NOTIFICATION_ID)
                 pendingFallJob = null
                 updateServiceNotification("تم منع إنشاء بلاغ مكرر لوجود استغاثة أخرى نشطة أو قيد الإنشاء")
@@ -295,6 +297,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                     EmergencyEnvelopeAuthenticator(GuardianCrypto())
                 ).possibleFall(now, initialLocation)
                 val published = router.publish(packet, now)
+                clearFallPendingState()
                 if (published) {
                     activeIncident = packet
                     startIncidentLocationTracking()
