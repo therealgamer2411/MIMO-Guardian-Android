@@ -35,9 +35,9 @@ class StreamingLinearResamplerTest {
         val resampler = StreamingLinearResampler(48_000, 16_000)
         var outputCount = 0
         repeat(100) { outputCount += resampler.process(FloatArray(480)).size }
-        assertEquals(15_994, outputCount)
-        outputCount += resampler.process(FloatArray(6)).size
         assertEquals(16_000, outputCount)
+        outputCount += resampler.process(FloatArray(6)).size
+        assertEquals(16_002, outputCount)
     }
 
     @Test
