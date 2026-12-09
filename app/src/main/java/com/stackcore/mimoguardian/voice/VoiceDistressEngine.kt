@@ -185,23 +185,24 @@ class VoiceDistressEngine(
         if (text.isBlank() || !isDistressPhrase(text)) return
         onPartialSpeech(text)
 
+        // A recognized distress phrase is itself a valid SOS signal. Speaker identity is
+        // supplemental context only: an injured, unconscious, or unfamiliar speaker must
+        // never be blocked from requesting help by a missing/failed biometric match.
         val speakerVector = extractSpeakerVector(
             audio,
             MIN_DISTRESS_SPEAKER_FRAMES,
             MIN_DISTRESS_AUDIO_SAMPLES
-        ) ?: run {
-            showHint("تم التقاط عبارة استغاثة، لكن مقطعها قصير للتحقق من صاحب الحساب. أعد العبارة بوضوح أو استخدم زر الاستغاثة اليدوي.")
-            return
-        }
+        )
         if (!running.get()) return
 
-        val score = store.similarity(speakerVector) ?: run {
-            onStatus("لا توجد بصمة صوت صالحة لصاحب الحساب. أعد تسجيل بصمتك.")
-            return
-        }
-        if (score < OWNER_MATCH_THRESHOLD) {
-            onStatus("تم سماع عبارة استغاثة، لكن الصوت لم يطابق بصمة صاحب الحساب؛ لم يُنشأ بلاغ.")
-            return
+        val score = speakerVector?.let { store.similarity(it) } ?: NO_BIOMETRIC_SCORE
+        when {
+            score >= OWNER_MATCH_THRESHOLD ->
+                onStatus("تم التعرف على عبارة الاستغاثة وتطابق الصوت مع بصمة صاحب الحساب.")
+            score >= 0f ->
+                onStatus("تم التعرف على عبارة الاستغاثة؛ الصوت غير مطابق للبصمة، لكن طلب المساعدة لن يُمنع.")
+            else ->
+                onStatus("تم التعرف على عبارة الاستغاثة؛ تعذر التحقق من البصمة، وسيتم إرسال طلب المساعدة.")
         }
 
         val now = System.currentTimeMillis()
@@ -275,6 +276,8 @@ class VoiceDistressEngine(
         private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 350
         // This cosine threshold is provisional and must be calibrated on this app's field data.
         private const val OWNER_MATCH_THRESHOLD = 0.55f
+        // Negative value means biometric verification was unavailable; it is not a rejection.
+        private const val NO_BIOMETRIC_SCORE = -1f
         private const val ALERT_COOLDOWN_MS = 180_000L
         private const val HINT_COOLDOWN_MS = 5_000L
 
