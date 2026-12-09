@@ -717,7 +717,6 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
 
     override fun onDestroy() {
         stopFallWarningAlarm()
-        super.onDestroy() {
         stopFallMonitoring()
         stopVoicePipeline()
         stopIncidentLocationTracking()
