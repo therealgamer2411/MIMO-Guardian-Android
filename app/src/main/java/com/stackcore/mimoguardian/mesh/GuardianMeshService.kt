@@ -292,27 +292,47 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             try {
                 val now = System.currentTimeMillis()
                 val initialLocation = prepareInitialLocation()
-                // Do not route fall events through VoiceDistressEngine or biometric checks.
+                // Build the packet once. Every retry reuses the same SOS ID, making
+                // repository publication idempotent if the previous attempt committed
+                // but the caller did not observe its result.
                 val packet = EmergencyPacketFactory(
                     EmergencyEnvelopeAuthenticator(GuardianCrypto())
                 ).possibleFall(now, initialLocation)
-                val published = router.publish(packet, now)
-                clearFallPendingState()
-                if (published) {
-                    activeIncident = packet
-                    startIncidentLocationTracking()
-                    dispatchCloudReport(
-                        packet,
-                        "Sensor fusion detected free-fall (${candidate.freeFallDurationMs}ms), impact ${"%.2f".format(candidate.peakImpactG)}g, peak rotation ${"%.2f".format(candidate.peakAngularVelocityRadPerSec)}rad/s, then ${candidate.stillnessDurationMs}ms stillness. Heuristic score: ${(candidate.confidence * 100).toInt()}%. No cancellation was received."
+                var retryDelayMs = 15_000L
+                while (isActive) {
+                    val published = runCatching { router.publish(packet, System.currentTimeMillis()) }
+                        .onFailure { error ->
+                            updateServiceNotification(
+                                "تعذر حفظ استغاثة السقوط مؤقتًا: ${error.message?.take(70) ?: "خطأ غير معروف"}. ستتم إعادة المحاولة."
+                            )
+                        }
+                        .getOrDefault(false)
+
+                    if (published) {
+                        // Clear the durable countdown only after the router confirms
+                        // that this exact incident is durably accepted.
+                        clearFallPendingState()
+                        activeIncident = packet
+                        startIncidentLocationTracking()
+                        dispatchCloudReport(
+                            packet,
+                            "Sensor fusion detected free-fall (${candidate.freeFallDurationMs}ms), impact ${"%.2f".format(candidate.peakImpactG)}g, peak rotation ${"%.2f".format(candidate.peakAngularVelocityRadPerSec)}rad/s, then ${candidate.stillnessDurationMs}ms stillness. Heuristic score: ${(candidate.confidence * 100).toInt()}%. No cancellation was received."
+                        )
+                        notificationManager.cancel(FALL_NOTIFICATION_ID)
+                        updateServiceNotification("تم حفظ استغاثة السقوط — بدأ تحديث الموقع والتمرير عبر Mesh")
+                        pendingFallJob = null
+                        return@launch
+                    }
+
+                    updateServiceNotification(
+                        "لم يؤكد مخزن الاستغاثات حفظ البلاغ؛ ستتم إعادة المحاولة تلقائيًا. لم يتم حذف إنذار السقوط."
                     )
+                    delay(retryDelayMs)
+                    retryDelayMs = (retryDelayMs * 2).coerceAtMost(5 * 60_000L)
                 }
-                notificationManager.cancel(FALL_NOTIFICATION_ID)
-                updateServiceNotification(
-                    if (published) "تم إرسال استغاثة السقوط — بدأ تحديث الموقع والتمرير عبر Mesh"
-                    else "تعذر إنشاء استغاثة السقوط — تحقق من حالة الشبكة"
-                )
-                pendingFallJob = null
             } finally {
+                // If the service is stopped or the coroutine is cancelled, the
+                // persisted candidate remains available for safe service recovery.
                 releaseIncidentPublication()
             }
         }
