@@ -356,6 +356,11 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                     .putString(KEY_VOICE_PARTIAL, partial.take(90))
                     .putLong(KEY_VOICE_LAST_ACTIVITY, System.currentTimeMillis())
                     .apply()
+            },
+            onAcousticEvidence = { label, score ->
+                updateServiceNotification(
+                    "تم رصد صوت متكرر يشبه ${label} (درجة النموذج ${"%.2f".format(score)}). هذه إشارة صوتية للمراجعة وليست بلاغ طوارئ تلقائيًا."
+                )
             })
         runtimePrefs().edit()
             .putBoolean(KEY_VOICE_LISTENING, false)
