@@ -61,8 +61,8 @@ internal class SharedAudioTranscriber(
                     is TranscriptEvent.Error -> onError(event.cause)
                 }
             }
-            speech.start()
             transcriber = speech
+            speech.start()
 
             runCatching {
                 yamnet = YamnetSoundEventClassifier(appContext)
