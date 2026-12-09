@@ -126,7 +126,7 @@ class VoiceDistressEngine(
                 val now = System.currentTimeMillis()
                 if (now - lastEnrollmentHintAt >= 3_000L) {
                     lastEnrollmentHintAt = now
-                    onStatus("العينة قصيرة أو غير واضحة للبصمة. اقترب من الهاتف وقل جملة واضحة لمدة 3-4 ثوانٍ.")
+                    onStatus("العينة قصيرة أو غير واضحة للبصمة. اقترب من الهاتف وقل جملة واضحة لمدة 4-5 ثوانٍ.")
                 }
                 return
             }
@@ -217,7 +217,7 @@ class VoiceDistressEngine(
         private const val ALERT_COOLDOWN_MS = 180_000L
         // Vosk emits roughly 100 speaker frames per second. Enrollment uses longer clips;
         // an emergency phrase can be shorter, so its minimum is deliberately lower.
-        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 250
-        private const val MIN_DISTRESS_SPEAKER_FRAMES = 35
+        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 400
+        private const val MIN_DISTRESS_SPEAKER_FRAMES = 50
     }
 }
