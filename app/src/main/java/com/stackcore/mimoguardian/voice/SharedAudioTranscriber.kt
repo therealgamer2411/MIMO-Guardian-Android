@@ -24,6 +24,7 @@ internal class SharedAudioTranscriber(
     context: Context,
     private val modelRootPath: String,
     private val useDistressKeyterms: Boolean,
+    private val enableAcousticEvents: Boolean,
     private val onPartialText: (String) -> Unit,
     private val onCompletedLine: (ai.moonshine.voice.TranscriptLine) -> Unit,
     private val onAcousticEvidence: (String, Float) -> Unit,
@@ -67,11 +68,13 @@ internal class SharedAudioTranscriber(
             transcriber = speech
             speech.start()
 
-            runCatching {
-                yamnet = YamnetSoundEventClassifier(appContext)
-                onStatus("محرك الكلام وتحليل الأصوات يعملان على تدفق ميكروفون واحد.")
-            }.onFailure {
-                onStatus("تعذر تحميل مصنف الأصوات؛ سيستمر التعرف على الكلام وحده.")
+            if (enableAcousticEvents) {
+                runCatching {
+                    yamnet = YamnetSoundEventClassifier(appContext)
+                    onStatus("محرك الكلام وتحليل الأصوات يعملان على تدفق ميكروفون واحد.")
+                }.onFailure {
+                    onStatus("تعذر تحميل مصنف الأصوات؛ سيستمر التعرف على الكلام وحده.")
+                }
             }
 
             val (audioRecord, sampleRate) = createRecorder()
