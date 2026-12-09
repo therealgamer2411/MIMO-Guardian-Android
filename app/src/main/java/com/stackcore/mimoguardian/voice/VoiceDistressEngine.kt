@@ -120,13 +120,13 @@ class VoiceDistressEngine(
         val phrase = parsed.optString("text", "").normalizeArabic()
         if (phrase.isBlank()) return
 
-        val vector = parseSpeakerVector(parsed)
+        val vector = parseSpeakerVector(parsed, if (enrollmentMode) MIN_ENROLLMENT_SPEAKER_FRAMES else MIN_DISTRESS_SPEAKER_FRAMES)
         if (enrollmentMode) {
             if (vector == null) {
                 val now = System.currentTimeMillis()
                 if (now - lastEnrollmentHintAt >= 3_000L) {
                     lastEnrollmentHintAt = now
-                    onStatus("لم نلتقط عينة بصمة صالحة. اقترب من الهاتف وقل جملة كاملة لمدة ثانية أو أكثر.")
+                    onStatus("العينة قصيرة أو غير واضحة للبصمة. اقترب من الهاتف وقل جملة واضحة لمدة 3-4 ثوانٍ.")
                 }
                 return
             }
@@ -134,7 +134,7 @@ class VoiceDistressEngine(
                 if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
                     enrollmentVectors.add(vector)
                     onStatus("تم تسجيل العينة " + enrollmentVectors.size + "/" +
-                        VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES + " — واصل التحدث.")
+                        VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES + " — خذ نفسًا ثم قل جملة جديدة لمدة 3-4 ثوانٍ.")
                 }
                 if (enrollmentVectors.size >= VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
                     runCatching { store.save(enrollmentVectors.toList()) }
@@ -155,7 +155,7 @@ class VoiceDistressEngine(
             val now = System.currentTimeMillis()
             if (now - lastMissingSpeakerHintAt >= 5_000L) {
                 lastMissingSpeakerHintAt = now
-                onStatus("تم التقاط عبارة قد تكون استغاثة، لكن المقطع لم ينتج بصمة متحدث كافية. قل العبارة بوضوح وبصوت أعلى.")
+                onStatus("تم التقاط عبارة استغاثة، لكن المقطع قصير جدًا للتحقق من المتحدث. أعد العبارة بوضوح أو استخدم زر الاستغاثة اليدوي.")
             }
             return
         }
@@ -175,7 +175,9 @@ class VoiceDistressEngine(
         onOwnerDistress(phrase, score)
     }
 
-    private fun parseSpeakerVector(json: JSONObject): FloatArray? {
+    private fun parseSpeakerVector(json: JSONObject, minimumFrames: Int): FloatArray? {
+        val frames = json.optInt("spk_frames", 0)
+        if (frames < minimumFrames) return null
         val values = json.optJSONArray("spk") ?: return null
         if (values.length() < 64) return null
         val vector = FloatArray(values.length()) { values.optDouble(it, Double.NaN).toFloat() }
@@ -191,19 +193,31 @@ class VoiceDistressEngine(
         .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
         .replace(Regex("\\s+"), " ").trim()
 
-    private fun isDistressPhrase(text: String): Boolean = listOf(
-        "الحقوني", "الحقني", "الحق", "حد يلحقني", "حد يلحق",
-        "يا ناس الحقوني", "ساعدوني", "ساعدني", "انقذوني", "انقذني",
-        "نجده", "النجده", "استغاثه", "استغيث", "انا في خطر",
-        "انا محتاج مساعده", "اطلبوا الشرطه", "اتصلوا بالشرطه",
-        "اتصلوا بالاسعاف", "اسعفوني", "اسعفني", "طوارئ", "طارئ",
-        "sos", "help", "help me", "emergency"
-    ).any { text.contains(it) }
+    private fun isDistressPhrase(text: String): Boolean {
+        val phrases = listOf(
+            "الحقوني", "الحقني", "حد يلحقني", "حد يلحق", "يا ناس الحقوني",
+            "ساعدوني", "ساعدني", "انقذوني", "انقذني", "انقذ", "نجده",
+            "النجده", "استغاثه", "استغيث", "انا في خطر", "انا بخطر",
+            "انا محتاج مساعده", "محتاج مساعده", "مش قادر", "مش قادر اتحرك",
+            "اطلبوا الشرطه", "اتصلوا بالشرطه", "اتصلوا بالاسعاف",
+            "الاسعاف", "اسعفوني", "اسعفني", "طوارئ", "طارئ",
+            "sos", "help", "help me", "emergency"
+        )
+        val padded = " " + text + " "
+        return phrases.any { phrase ->
+            if (phrase.contains(" ")) padded.contains(" " + phrase + " ")
+            else text.split(" ").contains(phrase)
+        }
+    }
 
     companion object {
         private const val SAMPLE_RATE = 16_000f
         // Not a certified biometric threshold; requires owner-specific device testing.
-        private const val OWNER_MATCH_THRESHOLD = 0.80f
+        private const val OWNER_MATCH_THRESHOLD = 0.55f
         private const val ALERT_COOLDOWN_MS = 180_000L
+        // Vosk emits roughly 100 speaker frames per second. Enrollment uses longer clips;
+        // an emergency phrase can be shorter, so its minimum is deliberately lower.
+        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 250
+        private const val MIN_DISTRESS_SPEAKER_FRAMES = 35
     }
 }
