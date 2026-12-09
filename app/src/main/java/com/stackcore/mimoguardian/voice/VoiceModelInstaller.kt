@@ -15,13 +15,13 @@ class VoiceModelInstaller(context: Context) {
     suspend fun ensureInstalled(onProgress: (String) -> Unit = {}): InstalledModels =
         withContext(Dispatchers.IO) {
             check(root.mkdirs() || root.isDirectory) { "تعذر إنشاء مساحة نماذج الصوت" }
-            val speech = File(root, "arabic-small")
+            val speech = File(root, "arabic-general")
             val speaker = File(root, "speaker")
 
             if (findDirectory(speech) { File(it, "am/final.mdl").isFile && File(it, "conf").isDirectory } == null) {
                 onProgress("تهيئة نموذج فهم الاستغاثة الصوتية المدمج...")
                 extractBundledAsset(
-                    "voice_models/vosk-model-small-ar-tn-0.1-linto.zip",
+                    "voice_models/vosk-model-ar-mgb2-0.4.zip",
                     speech
                 ) { File(it, "am/final.mdl").isFile && File(it, "conf").isDirectory }
             }
