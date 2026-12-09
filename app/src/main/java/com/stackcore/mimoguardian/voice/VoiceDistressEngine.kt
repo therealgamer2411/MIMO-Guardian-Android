@@ -1,18 +1,25 @@
 package com.stackcore.mimoguardian.voice
 
+import ai.moonshine.voice.JNI
+import ai.moonshine.voice.MicTranscriber
+import ai.moonshine.voice.TranscriptLine
 import android.content.Context
 import org.json.JSONObject
-import org.json.JSONArray
 import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.SpeakerModel
-import org.vosk.android.RecognitionListener
-import org.vosk.android.SpeechService
+import java.io.File
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 
-/** Offline Arabic distress recognition followed by local owner-speaker verification. */
+/**
+ * Live Arabic ASR is performed by Moonshine Tiny Streaming on-device.
+ * Vosk is used only to derive a local speaker vector from completed audio segments.
+ */
 class VoiceDistressEngine(
     context: Context,
     private val onStatus: (String) -> Unit,
@@ -21,170 +28,203 @@ class VoiceDistressEngine(
     private val onListeningChanged: (Boolean) -> Unit = {},
     private val onPartialSpeech: (String) -> Unit = {}
 ) {
-    private val store = VoiceBiometricStore(context.applicationContext)
-    private var model: Model? = null
-    private var speakerModel: SpeakerModel? = null
-    private var recognizer: Recognizer? = null
-    private var speech: SpeechService? = null
+    private val appContext = context.applicationContext
+    private val store = VoiceBiometricStore(appContext)
     private val running = AtomicBoolean(false)
     private val enrollmentVectors = mutableListOf<FloatArray>()
+    private var moonshine: MicTranscriber? = null
+    private var speakerSpeechModel: Model? = null
+    private var speakerModel: SpeakerModel? = null
+    private var worker: ExecutorService? = null
     @Volatile private var enrollmentMode = false
-    private var lastAlertAt = 0L
-    private var lastEnrollmentHintAt = 0L
-    private var lastMissingSpeakerHintAt = 0L
+    @Volatile private var lastAlertAt = 0L
+    @Volatile private var lastHintAt = 0L
 
-    @Synchronized @Throws(IOException::class)
-    fun start(speechPath: String, speakerPath: String, enroll: Boolean) {
+    @Synchronized
+    @Throws(IOException::class)
+    fun start(
+        moonshineModelRootPath: String,
+        speakerSpeechModelPath: String,
+        speakerModelPath: String,
+        enroll: Boolean
+    ) {
         stop()
         enrollmentMode = enroll
         enrollmentVectors.clear()
-        model = Model(speechPath)
-        speakerModel = SpeakerModel(speakerPath)
-        recognizer = Recognizer(model, SAMPLE_RATE, speakerModel)
-        recognizer?.setWords(true)
 
-        if (!enroll) {
-            val distressGrammar = JSONArray(listOf(
-                "الحقوني", "الحقني", "الحق", "حد يلحقني", "حد يلحق",
-                "يا ناس الحقوني", "يا جماعة الحقوني", "يا جماعه الحقوني",
-                "ساعدوني", "ساعدني", "ساعدوني بسرعة", "ساعدني بسرعة",
-                "محتاج مساعدة", "محتاج مساعده", "مش قادر", "مش قادر اتحرك",
-                "انقذ", "انقذوني", "انقذني", "نجدة", "نجده", "النجدة", "النجده",
-                "استغاثة", "استغاثه", "استغيث", "انا في خطر", "أنا في خطر", "انا بخطر",
-                "انا محتاج مساعدة", "انا محتاج مساعده", "اطلبوا الشرطة",
-                "اطلبوا الشرطه", "اتصلوا بالشرطة", "اتصلوا بالشرطه",
-                "اتصلوا بالاسعاف", "الاسعاف", "اسعفوني", "اسعفني", "طوارئ", "طارئ",
-                "sos", "help", "help me", "emergency", "[unk]"
-            ))
-            runCatching { recognizer?.setGrammar(distressGrammar.toString()) }
-                .onFailure { onStatus("تعذر تحميل قاموس الاستغاثة؛ سيستخدم محرك التعرف القاموس العام.") }
+        try {
+            speakerSpeechModel = Model(speakerSpeechModelPath)
+            speakerModel = SpeakerModel(speakerModelPath)
+            val executor = Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "mimo-speaker-verify").apply { isDaemon = true }
+            }
+            worker = executor
+
+            val transcriber = MicTranscriber(appContext)
+                .language("ar")
+                .modelArch(JNI.MOONSHINE_MODEL_ARCH_TINY_STREAMING)
+                .modelsFrom(File(moonshineModelRootPath))
+                .onText { text ->
+                    if (running.get() && !text.isNullOrBlank()) {
+                        onPartialSpeech(text)
+                    }
+                }
+                .onLine { line ->
+                    if (running.get()) {
+                        runCatching { executor.execute { handleCompletedLine(line) } }
+                            .onFailure { onStatus("تعذر معالجة مقطع الصوت: ${it.message ?: "خطأ"}") }
+                    }
+                }
+                .onError { error ->
+                    if (running.get()) {
+                        running.set(false)
+                        onListeningChanged(false)
+                        onStatus("توقفت المراقبة الصوتية بسبب خطأ: ${error.message ?: "تعذر الوصول إلى الميكروفون"}")
+                    }
+                }
+
+            moonshine = transcriber
+            onStatus(
+                if (enroll) "يتم تحميل نموذج الصوت العربي المحلي..."
+                else "يتم تجهيز الاستماع العربي المحلي..."
+            )
+            transcriber.load()
+
+            // Bias the streaming Arabic decoder towards safety phrases without constraining
+            // the vocabulary to a closed grammar.
+            transcriber.setKeyterms(DISTRESS_KEYTERMS)
+            transcriber.start()
+            running.set(true)
+            onListeningChanged(true)
+            onStatus(
+                if (enroll) "الميكروفون يعمل. قل أربع جمل مختلفة، كل جملة لمدة 4-5 ثوانٍ."
+                else "الميكروفون يستمع الآن عبر نموذج عربي محلي؛ لا يتم رفع التسجيل إلى الإنترنت."
+            )
+        } catch (error: Exception) {
+            running.set(false)
+            onListeningChanged(false)
+            runCatching { moonshine?.close() }
+            moonshine = null
+            releaseSpeakerModels()
+            worker?.shutdownNow()
+            worker = null
+            throw IOException("تعذر تشغيل نموذج الصوت المحلي: ${error.message ?: error.javaClass.simpleName}", error)
         }
-
-        speech = SpeechService(recognizer, SAMPLE_RATE)
-        running.set(true)
-        val started = speech?.startListening(listener) == true
-        onListeningChanged(started)
-        onStatus(
-            if (!started) "تعذر بدء الميكروفون؛ تحقق من إذن التسجيل وعدم استخدام تطبيق آخر له."
-            else if (enroll) "الميكروفون يعمل. تحدث بجمل طبيعية وواضحة لتسجيل أربع عينات من صوتك."
-            else "الميكروفون يستمع الآن محليًا لعبارات الاستغاثة؛ لا يتم رفع الصوت إلى الإنترنت."
-        )
-        if (!started) throw IOException("تعذر بدء التسجيل من الميكروفون")
     }
 
-    @Synchronized fun stop() {
+    @Synchronized
+    fun stop() {
         running.set(false)
         onListeningChanged(false)
-        runCatching { speech?.stop() }
-        runCatching { speech?.shutdown() }
-        speech = null
-        runCatching { recognizer?.close() }
-        recognizer = null
+        runCatching { moonshine?.stop() }
+        runCatching { moonshine?.close() }
+        moonshine = null
+        worker?.shutdown()
+        worker = null
+        releaseSpeakerModels()
+    }
+
+    private fun releaseSpeakerModels() {
         runCatching { speakerModel?.close() }
         speakerModel = null
-        runCatching { model?.close() }
-        model = null
+        runCatching { speakerSpeechModel?.close() }
+        speakerSpeechModel = null
     }
 
-    private val listener = object : RecognitionListener {
-        override fun onPartialResult(hypothesis: String?) {
-            if (!running.get() || hypothesis.isNullOrBlank()) return
-            val partial = runCatching { JSONObject(hypothesis).optString("partial", "") }.getOrDefault("")
-            if (partial.isNotBlank()) onPartialSpeech(partial)
-        }
+    private fun handleCompletedLine(line: TranscriptLine) {
+        if (!running.get()) return
+        val text = (line.text ?: "").normalizeArabic()
+        val audio = line.audioData
+        if (audio == null || audio.isEmpty()) return
 
-        override fun onResult(hypothesis: String?) {
-            handleRecognizedResult(hypothesis)
-        }
+        val vector = extractSpeakerVector(audio)
+        if (!running.get()) return
 
-        override fun onFinalResult(hypothesis: String?) {
-            handleRecognizedResult(hypothesis)
-        }
-
-        override fun onError(exception: Exception?) {
-            if (running.get()) {
-                running.set(false)
-                onListeningChanged(false)
-                onStatus("توقفت المراقبة الصوتية بسبب خطأ: " + (exception?.message ?: "تعذر الوصول إلى الميكروفون"))
-            }
-        }
-
-        override fun onTimeout() {
-            // The continuous SpeechService overload used here has no timeout.
-            if (running.get()) onListeningChanged(true)
-        }
-    }
-
-    private fun handleRecognizedResult(hypothesis: String?) {
-        if (!running.get() || hypothesis.isNullOrBlank()) return
-        val parsed = runCatching { JSONObject(hypothesis) }.getOrNull() ?: return
-        val phrase = parsed.optString("text", "").normalizeArabic()
-        if (phrase.isBlank()) return
-
-        val vector = parseSpeakerVector(parsed, if (enrollmentMode) MIN_ENROLLMENT_SPEAKER_FRAMES else MIN_DISTRESS_SPEAKER_FRAMES)
         if (enrollmentMode) {
             if (vector == null) {
-                val now = System.currentTimeMillis()
-                if (now - lastEnrollmentHintAt >= 3_000L) {
-                    lastEnrollmentHintAt = now
-                    onStatus("العينة قصيرة أو غير واضحة للبصمة. اقترب من الهاتف وقل جملة واضحة لمدة 4-5 ثوانٍ.")
-                }
+                showHint("لم نلتقط عينة صوت كافية للبصمة. قل جملة طبيعية لمدة 4-5 ثوانٍ.")
                 return
             }
             synchronized(enrollmentVectors) {
+                if (!running.get() || !enrollmentMode) return
                 if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
                     enrollmentVectors.add(vector)
-                    onStatus("تم تسجيل العينة " + enrollmentVectors.size + "/" +
-                        VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES + " — خذ نفسًا ثم قل جملة جديدة لمدة 4-5 ثوانٍ.")
+                    onStatus(
+                        "تم تسجيل العينة ${enrollmentVectors.size}/" +
+                            "${VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES}. خذ نفسًا ثم قل جملة جديدة."
+                    )
                 }
                 if (enrollmentVectors.size >= VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
                     runCatching { store.save(enrollmentVectors.toList()) }
                         .onSuccess {
                             enrollmentMode = false
+                            onStatus("اكتمل تسجيل بصمة صاحب الحساب محليًا.")
                             stop()
                             onEnrolled()
                         }
-                        .onFailure { onStatus("فشل حفظ بصمة الصوت: " + (it.message ?: "خطأ")) }
-                }
+                        .onFailure {
+                            onStatus("فشل حفظ بصمة الصوت: ${it.message ?: "خطأ"}")
+                        }
             }
             return
         }
 
-        if (!isDistressPhrase(phrase)) return
-        onPartialSpeech(phrase)
-        if (vector == null) {
-            val now = System.currentTimeMillis()
-            if (now - lastMissingSpeakerHintAt >= 5_000L) {
-                lastMissingSpeakerHintAt = now
-                onStatus("تم التقاط عبارة استغاثة، لكن المقطع قصير جدًا للتحقق من المتحدث. أعد العبارة بوضوح أو استخدم زر الاستغاثة اليدوي.")
-            }
+        if (text.isBlank() || !isDistressPhrase(text)) return
+        onPartialSpeech(text)
+
+        val speakerVector = vector ?: run {
+            showHint("تم التقاط عبارة استغاثة، لكن مقطعها قصير للتحقق من صاحب الحساب. أعد العبارة بوضوح أو استخدم زر الاستغاثة اليدوي.")
             return
         }
-
-        val score = store.similarity(vector) ?: run {
-            onStatus("لا توجد بصمة صوت صالحة لصاحب الحساب. أعد تسجيل بصمة الصوت.")
+        val score = store.similarity(speakerVector) ?: run {
+            onStatus("لا توجد بصمة صوت صالحة لصاحب الحساب. أعد تسجيل بصمتك.")
             return
         }
         if (score < OWNER_MATCH_THRESHOLD) {
-            onStatus("تم سماع عبارة استغاثة لكن بصمة المتحدث لم تطابق صاحب الحساب؛ لم يُنشأ بلاغ.")
+            onStatus("تم سماع عبارة استغاثة، لكن الصوت لم يطابق بصمة صاحب الحساب؛ لم يُنشأ بلاغ.")
             return
         }
 
         val now = System.currentTimeMillis()
         if (now - lastAlertAt < ALERT_COOLDOWN_MS) return
         lastAlertAt = now
-        onOwnerDistress(phrase, score)
+        onOwnerDistress(text, score)
     }
 
-    private fun parseSpeakerVector(json: JSONObject, minimumFrames: Int): FloatArray? {
-        val frames = json.optInt("spk_frames", 0)
-        if (frames < minimumFrames) return null
-        val values = json.optJSONArray("spk") ?: return null
-        if (values.length() < 64) return null
-        val vector = FloatArray(values.length()) { values.optDouble(it, Double.NaN).toFloat() }
-        if (vector.any { !it.isFinite() }) return null
-        val energy = vector.sumOf { (it * it).toDouble() }
-        return if (!energy.isFinite() || energy < 1e-10) null else vector
+    private fun extractSpeakerVector(audio: FloatArray): FloatArray? {
+        if (audio.size < MIN_AUDIO_SAMPLES) return null
+        val speechModel = speakerSpeechModel ?: return null
+        val speaker = speakerModel ?: return null
+        val recognizer = runCatching { Recognizer(speechModel, SAMPLE_RATE, speaker) }.getOrNull() ?: return null
+        return try {
+            recognizer.acceptWaveForm(audio, audio.size)
+            val finalJson = recognizer.getFinalResult()
+            val result = JSONObject(finalJson)
+            val frameCount = result.optInt("spk_frames", 0)
+            if (frameCount < MIN_DISTRESS_SPEAKER_FRAMES) return null
+            val values = result.optJSONArray("spk") ?: return null
+            if (values.length() < MIN_VECTOR_SIZE) return null
+            val vector = FloatArray(values.length()) {
+                values.optDouble(it, Double.NaN).toFloat()
+            }
+            if (vector.any { !it.isFinite() }) return null
+            val energy = vector.sumOf { (it * it).toDouble() }
+            if (!energy.isFinite() || energy < MIN_VECTOR_ENERGY) return null
+            vector
+        } catch (error: Exception) {
+            showHint("تعذر استخراج بصمة الصوت من المقطع: ${error.message ?: "خطأ"}")
+            null
+        } finally {
+            runCatching { recognizer.close() }
+        }
+    }
+
+    private fun showHint(message: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastHintAt >= HINT_COOLDOWN_MS) {
+            lastHintAt = now
+            onStatus(message)
+        }
     }
 
     private fun String.normalizeArabic(): String = lowercase(Locale.ROOT)
@@ -195,17 +235,8 @@ class VoiceDistressEngine(
         .replace(Regex("\\s+"), " ").trim()
 
     private fun isDistressPhrase(text: String): Boolean {
-        val phrases = listOf(
-            "الحقوني", "الحقني", "حد يلحقني", "حد يلحق", "يا ناس الحقوني",
-            "ساعدوني", "ساعدني", "انقذوني", "انقذني", "انقذ", "نجده",
-            "النجده", "استغاثه", "استغيث", "انا في خطر", "انا بخطر",
-            "انا محتاج مساعده", "محتاج مساعده", "مش قادر", "مش قادر اتحرك",
-            "اطلبوا الشرطه", "اتصلوا بالشرطه", "اتصلوا بالاسعاف",
-            "الاسعاف", "اسعفوني", "اسعفني", "طوارئ", "طارئ",
-            "sos", "help", "help me", "emergency"
-        )
         val padded = " " + text + " "
-        return phrases.any { phrase ->
+        return DISTRESS_PHRASES.any { phrase ->
             if (phrase.contains(" ")) padded.contains(" " + phrase + " ")
             else text.split(" ").contains(phrase)
         }
@@ -213,12 +244,32 @@ class VoiceDistressEngine(
 
     companion object {
         private const val SAMPLE_RATE = 16_000f
-        // Not a certified biometric threshold; requires owner-specific device testing.
+        private const val MIN_AUDIO_SAMPLES = 8_000
+        private const val MIN_VECTOR_SIZE = 64
+        private const val MIN_VECTOR_ENERGY = 1e-10
+        private const val MIN_DISTRESS_SPEAKER_FRAMES = 50
+        // This cosine threshold is provisional and must be calibrated on this app's field data.
         private const val OWNER_MATCH_THRESHOLD = 0.55f
         private const val ALERT_COOLDOWN_MS = 180_000L
-        // Vosk emits roughly 100 speaker frames per second. Enrollment uses longer clips;
-        // an emergency phrase can be shorter, so its minimum is deliberately lower.
-        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 400
-        private const val MIN_DISTRESS_SPEAKER_FRAMES = 50
+        private const val HINT_COOLDOWN_MS = 5_000L
+
+        private val DISTRESS_KEYTERMS = listOf(
+            "الحقوني", "الحقني", "حد يلحقني", "ساعدوني", "ساعدني",
+            "انقذوني", "انقذني", "استغاثة", "استغاثه", "نجدة", "نجده",
+            "انا في خطر", "انا بخطر", "محتاج مساعدة", "مش قادر",
+            "مش قادر اتحرك", "اسعفوني", "اسعفني", "الاسعاف",
+            "طوارئ", "طارئ", "sos", "help", "emergency"
+        )
+
+        private val DISTRESS_PHRASES = listOf(
+            "الحقوني", "الحقني", "حد يلحقني", "حد يلحق",
+            "يا ناس الحقوني", "ساعدوني", "ساعدني", "انقذوني",
+            "انقذني", "انقذ", "نجده", "النجده", "استغاثه",
+            "استغيث", "انا في خطر", "انا بخطر", "انا محتاج مساعده",
+            "محتاج مساعده", "مش قادر", "مش قادر اتحرك",
+            "اطلبوا الشرطه", "اتصلوا بالشرطه", "اتصلوا بالاسعاف",
+            "الاسعاف", "اسعفوني", "اسعفني", "طوارئ", "طارئ",
+            "sos", "help", "help me", "emergency"
+        )
     }
 }
