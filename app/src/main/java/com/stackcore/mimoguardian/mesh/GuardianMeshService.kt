@@ -19,6 +19,7 @@ import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.stackcore.mimoguardian.GuardianApplication
+import com.stackcore.mimoguardian.dispatch.EmergencyDispatchWorker
 import com.stackcore.mimoguardian.dispatch.EmergencyDispatchClient
 import com.stackcore.mimoguardian.dispatch.GuardianProfileStore
 import com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator
@@ -466,36 +467,19 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     private fun dispatchCloudReport(packet: EmergencyPacket, summary: String) {
-        serviceScope.launch {
-            val profile = GuardianProfileStore(applicationContext).read()
-            if (profile.displayName.isBlank() || profile.email.isBlank()) {
-                updateServiceNotification("الاستغاثة محفوظة عبر Mesh؛ افتح ملف الطوارئ وأدخل الاسم والبريد لتفعيل البلاغ السحابي")
-                return@launch
-            }
-            val language = resources.configuration.locales[0]?.language ?: "ar"
-            val client = EmergencyDispatchClient()
-            var lastFailure = "تعذر الاتصال بالخادم"
-            var retryDelayMs = 15_000L
-            var attempt = 0
-            while (isActive) {
-                val result = client.send(packet, profile, language, summary)
-                attempt += 1
-                if (result.accepted) {
-                    updateServiceNotification("استلم خادم الإبلاغ الطلب للإرسال الآلي — رقم البلاغ ${packet.sosId.take(8)}")
-                    return@launch
-                }
-                lastFailure = result.message
-                val status = result.httpCode
-                // Retry transient/network failures and throttling. Invalid client
-                // payloads/auth/configuration errors need user or server correction.
-                if (status != null && status in 400..499 && status != 408 && status != 429) break
-                updateServiceNotification(
-                    "تعذر الإبلاغ السحابي مؤقتًا (المحاولة $attempt): ${lastFailure.take(70)}. ستتم إعادة المحاولة تلقائيًا؛ Mesh مستمر."
-                )
-                delay(retryDelayMs)
-                retryDelayMs = (retryDelayMs * 2).coerceAtMost(5 * 60_000L)
-            }
-            updateServiceNotification("تعذر الإبلاغ السحابي: ${lastFailure.take(90)}. الاستغاثة محفوظة ومستمرة عبر Mesh")
+        // WorkManager persists the request independently of this foreground service.
+        // A process kill, service stop, reboot or temporary loss of connectivity no
+        // longer destroys the cloud-delivery retry loop.
+        runCatching {
+            EmergencyDispatchWorker.enqueue(applicationContext, packet, summary)
+        }.onSuccess {
+            updateServiceNotification(
+                "تم حفظ الاستغاثة محليًا — أُضيف البلاغ السحابي إلى قائمة الإرسال الموثوق"
+            )
+        }.onFailure { error ->
+            updateServiceNotification(
+                "تعذر جدولة الإبلاغ السحابي: ${error.message?.take(90) ?: "خطأ غير معروف"} — الاستغاثة ما زالت محفوظة عبر Mesh"
+            )
         }
     }
 
