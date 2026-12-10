@@ -31,11 +31,12 @@ data class MedicalSessionSnapshot(
 
 /**
  * Encrypted, app-private, offline-only medical conversation journal.
- * This store has no networking code and is intentionally not connected to Make.
+ * Each session has its own Android Keystore key so deleting one session can
+ * cryptographically invalidate its key without affecting other sessions.
+ * The store has no networking code and is intentionally not connected to Make.
  */
 class MedicalSessionStore(context: Context) {
     private val root = File(context.applicationContext.noBackupFilesDir, "medical_sessions")
-    private val keyAlias = "mimo_medical_session_aes_v1"
 
     @Synchronized
     fun start(linkedSosId: String?): MedicalSessionSnapshot {
@@ -82,11 +83,28 @@ class MedicalSessionStore(context: Context) {
     }
 
     @Synchronized
+    fun delete(sessionId: String): Boolean {
+        requireValidId(sessionId)
+        val file = sessionFile(sessionId)
+        val temporary = File(root, "$sessionId.tmp")
+        val backup = File(root, "$sessionId.bak")
+        if (file.exists() && !file.delete()) return false
+        temporary.delete()
+        backup.delete()
+
+        // Delete the per-session key as well as the encrypted file. This makes
+        // recovered copies of the ciphertext unusable with the app's Keystore.
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        keyStore.deleteEntry(sessionKeyAlias(sessionId))
+        return true
+    }
+
+    @Synchronized
     fun read(sessionId: String): MedicalSessionSnapshot? {
         requireValidId(sessionId)
         val file = sessionFile(sessionId)
         if (!file.isFile) return null
-        val payload = decrypt(file.readBytes())
+        val payload = decrypt(file.readBytes(), sessionId)
         val rootJson = JSONObject(String(payload, Charsets.UTF_8))
         val entriesJson = rootJson.optJSONArray("entries") ?: JSONArray()
         val entries = buildList {
@@ -152,7 +170,7 @@ class MedicalSessionStore(context: Context) {
             .put("entries", entries)
             .toString()
             .toByteArray(Charsets.UTF_8)
-        val encrypted = encrypt(json)
+        val encrypted = encrypt(json, snapshot.id)
         val destination = sessionFile(snapshot.id)
         val temporary = File(root, snapshot.id + ".tmp")
         FileOutputStream(temporary).use { output ->
@@ -172,28 +190,32 @@ class MedicalSessionStore(context: Context) {
         backup.delete()
     }
 
-    private fun encrypt(plainText: ByteArray): ByteArray {
+    private fun encrypt(plainText: ByteArray, sessionId: String): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, encryptionKey())
+        cipher.init(Cipher.ENCRYPT_MODE, encryptionKey(sessionKeyAlias(sessionId)))
         return cipher.iv + cipher.doFinal(plainText)
     }
 
-    private fun decrypt(payload: ByteArray): ByteArray {
+    private fun decrypt(payload: ByteArray, sessionId: String): ByteArray {
         require(payload.size > GCM_IV_BYTES + GCM_TAG_BYTES) { "سجل الطوارئ المشفر غير مكتمل" }
         val iv = payload.copyOfRange(0, GCM_IV_BYTES)
         val encrypted = payload.copyOfRange(GCM_IV_BYTES, payload.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, encryptionKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            encryptionKey(sessionKeyAlias(sessionId)),
+            GCMParameterSpec(GCM_TAG_BITS, iv)
+        )
         return cipher.doFinal(encrypted)
     }
 
-    private fun encryptionKey(): SecretKey {
+    private fun encryptionKey(alias: String): SecretKey {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (keyStore.getKey(keyAlias, null) as? SecretKey)?.let { return it }
+        (keyStore.getKey(alias, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
             KeyGenParameterSpec.Builder(
-                keyAlias,
+                alias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -203,6 +225,9 @@ class MedicalSessionStore(context: Context) {
         )
         return generator.generateKey()
     }
+
+    private fun sessionKeyAlias(sessionId: String) =
+        "mimo_medical_" + sessionId.replace("-", "")
 
     private fun sessionFile(id: String) = File(root, "$id.mmed")
 
