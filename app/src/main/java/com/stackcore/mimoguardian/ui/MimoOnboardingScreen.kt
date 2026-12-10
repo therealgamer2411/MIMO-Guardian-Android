@@ -123,7 +123,14 @@ fun MimoOnboardingScreen(
                                 )
                             } else {
                                 LinearProgressIndicator(
-                                    progress = { ((Regex("(\\d)/4").find(voiceStatus)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f) / 4f).coerceIn(0f, 1f) },
+                                    progress = {
+                                        val accepted = Regex("(\\d)/4").find(voiceStatus)
+                                            ?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+                                        val capture = Regex("تجميع العينة (\\d{1,3})٪").find(voiceStatus)
+                                            ?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+                                        ((accepted + capture.coerceIn(0f, 100f) / 100f) / 4f)
+                                            .coerceIn(0f, 1f)
+                                    },
                                     modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
                                     color = Glow,
                                     trackColor = Color(0xFFDCE8E2)
