@@ -19,7 +19,9 @@ import com.stackcore.mimoguardian.medical.MedicalPrompt
 import com.stackcore.mimoguardian.medical.MedicalSessionStore
 import com.stackcore.mimoguardian.medical.MedicalTranscriptEntry
 import com.stackcore.mimoguardian.medical.OfflineMedicalDialogueEngine
+import com.stackcore.mimoguardian.mesh.GuardianMeshService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -45,6 +47,8 @@ fun FirstAidAssistantDialog(
     var saving by remember { mutableStateOf(false) }
     var storageError by remember { mutableStateOf("") }
     var lastSpokenEntryAt by remember { mutableLongStateOf(0L) }
+    var voiceListening by remember { mutableStateOf(false) }
+    var pendingVoiceText by remember { mutableStateOf("") }
 
     DisposableEffect(context) {
         lateinit var engineTts: TextToSpeech
@@ -100,6 +104,45 @@ fun FirstAidAssistantDialog(
         ) {
             tts?.speak(latest.text, TextToSpeech.QUEUE_FLUSH, null, "mimo-medical-${latest.timestampEpochMs}")
             lastSpokenEntryAt = latest.timestampEpochMs
+        }
+    }
+
+    // Reuse the existing shared Moonshine microphone pipeline. Never open a second
+    // AudioRecord session from the medical assistant.
+    LaunchedEffect(sessionId) {
+        val id = sessionId ?: return@LaunchedEffect
+        val runtime = context.getSharedPreferences(
+            GuardianMeshService.RUNTIME_PREFS,
+            android.content.Context.MODE_PRIVATE
+        )
+        var lastActivityAt = runtime.getLong(GuardianMeshService.KEY_VOICE_LAST_ACTIVITY, 0L)
+        var lastRecognizedText = ""
+        while (true) {
+            voiceListening = runtime.getBoolean(GuardianMeshService.KEY_VOICE_LISTENING, false)
+            val activityAt = runtime.getLong(GuardianMeshService.KEY_VOICE_LAST_ACTIVITY, 0L)
+            val recognized = runtime.getString(GuardianMeshService.KEY_VOICE_PARTIAL, "").orEmpty().trim()
+            if (
+                voiceListening &&
+                activityAt > lastActivityAt &&
+                recognized.isNotBlank() &&
+                recognized != lastRecognizedText &&
+                System.currentTimeMillis() - activityAt >= VOICE_STABILITY_WINDOW_MS
+            ) {
+                lastActivityAt = activityAt
+                lastRecognizedText = recognized
+                runCatching {
+                    val entry = withContext(Dispatchers.IO) {
+                        store.append(id, "NEARBY_VOICE", recognized, "UNVERIFIED_SPEECH_TO_TEXT")
+                    }
+                    entries = entries + entry
+                    pendingVoiceText = recognized
+                }.onFailure { error ->
+                    storageError = error.localizedMessage ?: "تعذر حفظ النص المتعرف عليه"
+                }
+            } else if (activityAt > lastActivityAt && recognized.isNotBlank()) {
+                // Keep waiting while speech is still changing; only commit a stable phrase.
+            }
+            delay(VOICE_POLL_INTERVAL_MS)
         }
     }
 
@@ -195,6 +238,16 @@ fun FirstAidAssistantDialog(
                     }
                 }
 
+                Text(
+                    if (voiceListening) {
+                        "الاستماع المحلي نشط — يستخدم MIMO محرك الصوت الموجود دون فتح ميكروفون إضافي."
+                    } else {
+                        "يمكنك الكتابة أو استخدام الاختيارات. استقبال الكلام يحتاج تشغيل المراقبة الصوتية من لوحة الحماية."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = RoundedCornerShape(16.dp)
@@ -255,14 +308,21 @@ fun FirstAidAssistantDialog(
                                 horizontalArrangement = if (patient) Arrangement.End else Arrangement.Start
                             ) {
                                 Surface(
-                                    color = if (patient) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                    color = when {
+                                        patient -> MaterialTheme.colorScheme.primaryContainer
+                                        nearbyVoice -> MaterialTheme.colorScheme.tertiaryContainer
+                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                    },
                                     shape = RoundedCornerShape(18.dp),
                                     modifier = Modifier.fillMaxWidth(0.90f)
                                 ) {
                                     Column(Modifier.padding(12.dp)) {
                                         Text(
-                                            if (patient) "أنت" else "MIMO",
+                                            when {
+                                                patient -> "أنت"
+                                                nearbyVoice -> "صوت قريب — غير متحقق"
+                                                else -> "MIMO"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
                                             fontWeight = FontWeight.Bold
@@ -270,6 +330,39 @@ fun FirstAidAssistantDialog(
                                         Spacer(Modifier.height(4.dp))
                                         Text(entry.text, style = MaterialTheme.typography.bodyMedium)
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    if (pendingVoiceText.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "تم التعرف على كلام قريب، لكن لم يتم التحقق أنه صوت المصاب. هل هذه إجابتك؟",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(pendingVoiceText, fontWeight = FontWeight.SemiBold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            val confirmed = pendingVoiceText
+                                            pendingVoiceText = ""
+                                            sendMessage(confirmed)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        enabled = !saving
+                                    ) { Text("نعم، إجابتي") }
+                                    OutlinedButton(
+                                        onClick = { pendingVoiceText = "" },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("ليست إجابتي") }
                                 }
                             }
                         }
@@ -326,5 +419,10 @@ fun FirstAidAssistantDialog(
                 )
             }
         }
+    }
+
+    companion object {
+        private const val VOICE_POLL_INTERVAL_MS = 450L
+        private const val VOICE_STABILITY_WINDOW_MS = 1_400L
     }
 }
