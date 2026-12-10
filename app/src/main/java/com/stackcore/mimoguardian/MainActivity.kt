@@ -927,60 +927,74 @@ private fun QuickStartStep(number: String, title: String, description: String) {
 
 @Composable
 private fun HeaderBlock(subtitle: String) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("MIMO", color = Teal, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 3.sp)
-            Text("GUARDIAN", color = Navy, fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+    Row(
+        Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("MIMO GUARDIAN", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 1.1.sp)
             Text(subtitle, color = Muted, fontSize = 11.sp)
         }
-        Box(Modifier.size(54.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Navy, Blue))), contentAlignment = Alignment.Center) {
-            Text("⬡", color = Color(0xFF29C8FF), fontSize = 38.sp, fontWeight = FontWeight.Black)
+        Box(
+            Modifier.size(48.dp).clip(RoundedCornerShape(16.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF153D67), Color(0xFF0B1B32))))
+                .border(1.dp, Color(0xFF27577E), RoundedCornerShape(16.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("〰", color = Teal, fontSize = 28.sp, fontWeight = FontWeight.Black)
         }
     }
-}
-
-@Composable
+}@Composable
 private fun HeroEmergencyCard(protected: Boolean, onSos: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(30.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF06152F), Color(0xFF0B2B58), Color(0xFF075B91))))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF102E50), Color(0xFF0B1C35), Color(0xFF071426))))
+            .border(1.dp, Color(0xFF23486B), RoundedCornerShape(28.dp))
     ) {
-        Column(Modifier.padding(21.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Box(
+            Modifier.size(190.dp).align(Alignment.TopEnd).offset(x = 55.dp, y = (-55).dp)
+                .clip(CircleShape).background(Brush.radialGradient(listOf(Color(0x5537BDEB), Color.Transparent)))
+        )
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(color = Color(0x2BFFFFFF), shape = CircleShape) {
-                    Text("MIMO  •  PERSONAL SAFETY", color = Color(0xFFE7F5EF), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp))
+                Surface(color = Color(0xFF163B5A), shape = RoundedCornerShape(30.dp)) {
+                    Text(
+                        "PERSONAL SAFETY SYSTEM",
+                        color = Color(0xFF8EDCF5), fontSize = 8.sp, fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                    )
                 }
                 Spacer(Modifier.weight(1f))
-                Box(Modifier.size(10.dp).clip(CircleShape).background(if (protected) Color(0xFF8DE2B9) else Gold))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (protected) Color(0xFF4ED6A0) else Gold))
+                Spacer(Modifier.width(6.dp))
+                Text(if (protected) "مفعّل" else "جاهز", color = if (protected) Color(0xFF72E0B2) else Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
-            Text("حمايتك أقرب\nمما تتخيل.", color = SurfaceDark, fontSize = 29.sp, lineHeight = 37.sp, fontWeight = FontWeight.Black)
+            Text("سلامتك أولويتنا.", color = Ink, fontSize = 27.sp, lineHeight = 34.sp, fontWeight = FontWeight.Black)
             Text(
-                if (protected) "هناك مسارات حماية مفعّلة على هاتفك. يمكنك طلب المساعدة فورًا أو مراجعة إعدادات الحماية." else "جهّز وسائل الحماية، واحتفظ بزر الاستغاثة جاهزًا للاستخدام وقت الحاجة.",
-                color = Color(0xFFD8EEE6), fontSize = 12.sp, lineHeight = 20.sp
+                if (protected) "وسائل الحماية التي فعّلتها متاحة الآن. يمكنك الوصول إلى المساعدة بضغطة واحدة."
+                else "اضبط وسائل الحماية واحتفظ بخيار الاستغاثة اليدوي متاحًا عند الحاجة.",
+                color = Color(0xFFB7C9DE), fontSize = 11.sp, lineHeight = 19.sp
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (protected) "الحماية قيد التشغيل" else "ابدأ إعداد الحماية", color = Color(0xFFE5F4ED), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(if (protected) "نظام الحماية" else "حالة النظام", color = Muted, fontSize = 10.sp)
                 Spacer(Modifier.weight(1f))
-                Text(if (protected) "ACTIVE" else "READY", color = Color(0xFFBFE9D7), fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                Text(if (protected) "PROTECTION ON" else "STANDBY", color = Color(0xFF8EDCF5), fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = .8.sp)
             }
             Button(
                 onClick = onSos,
-                modifier = Modifier.fillMaxWidth().height(60.dp),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE45B62), contentColor = White),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+                modifier = Modifier.fillMaxWidth().height(58.dp),
+                shape = RoundedCornerShape(17.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE84961), contentColor = Color.White),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 5.dp)
             ) {
-                Text("طلب المساعدة الآن", fontSize = 16.sp, fontWeight = FontWeight.Black)
-                Spacer(Modifier.width(8.dp))
-                Text("SOS", fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                Text("طلب المساعدة الآن", fontSize = 15.sp, fontWeight = FontWeight.Black)
+                Spacer(Modifier.width(9.dp))
+                Text("SOS", fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
             }
-            Text("استخدم الاستغاثة اليدوية عند الحاجة الفعلية فقط", color = Color(0xFFD2E8DF), fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("لا تضغط إلا عند وجود حالة طوارئ فعلية", color = Color(0xFF8FA8C3), fontSize = 9.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
     }
-}
-
-@Composable
+}@Composable
 private fun SectionHeading(title: String, subtitle: String) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
