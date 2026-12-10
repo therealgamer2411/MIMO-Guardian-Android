@@ -303,6 +303,7 @@ fun FirstAidAssistantDialog(
                     ) {
                         items(entries) { entry ->
                             val patient = entry.speaker == "PATIENT"
+                            val nearbyVoice = entry.speaker == "NEARBY_VOICE"
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = if (patient) Arrangement.End else Arrangement.Start
