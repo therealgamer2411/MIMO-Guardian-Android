@@ -38,6 +38,7 @@ class VoiceDistressEngine(
     private var enrollmentVoicedFrames = 0
     private val enrollmentBufferLock = Any()
     @Volatile private var enrollmentExtractionPending = false
+    private val enrollmentCaptureFinished = AtomicBoolean(false)
     @Volatile private var lastEnrollmentProgressAt = 0L
     private var sharedAudio: SharedAudioTranscriber? = null
     private var speakerSpeechModel: Model? = null
@@ -57,6 +58,7 @@ class VoiceDistressEngine(
     ) {
         stop()
         enrollmentMode = enroll
+        enrollmentCaptureFinished.set(false)
         enrollmentVectors.clear()
         synchronized(enrollmentBufferLock) {
             enrollmentAudioBuffer.clear()
@@ -221,7 +223,7 @@ class VoiceDistressEngine(
      * of tiny frame tasks behind a multi-second native inference call.
      */
     private fun collectEnrollmentAudioFrame(frame: FloatArray, executor: ExecutorService) {
-        if (!running.get() || !enrollmentMode || frame.isEmpty()) return
+        if (!running.get() || !enrollmentMode || enrollmentCaptureFinished.get() || frame.isEmpty()) return
 
         // A fixed-duration PCM window is not proof that the user spoke. Ignore
         // near-silence/noise and require a minimum amount of voiced audio before
@@ -250,16 +252,15 @@ class VoiceDistressEngine(
             }
 
             if (enrollmentAudioBuffer.size >= MIN_ENROLLMENT_AUDIO_SAMPLES) {
+                // This is one bounded recording, not an endless sequence of samples.
+                // Stop after the first four-second take and process it off the capture thread.
+                enrollmentCaptureFinished.set(true)
                 if (enrollmentVoicedSamples >= MIN_ENROLLMENT_VOICED_SAMPLES &&
                     enrollmentVoicedFrames >= MIN_ENROLLMENT_VOICED_FRAMES
                 ) {
                     sample = FloatArray(MIN_ENROLLMENT_AUDIO_SAMPLES) { enrollmentAudioBuffer[it] }
                     enrollmentExtractionPending = true
                 } else {
-                    // Discard a silence/noise-only window instead of calling it a sample.
-                    enrollmentAudioBuffer.clear()
-                    enrollmentVoicedSamples = 0
-                    enrollmentVoicedFrames = 0
                     rejectedSilentWindow = true
                 }
             } else {
@@ -269,7 +270,12 @@ class VoiceDistressEngine(
         }
 
         if (rejectedSilentWindow) {
-            showHint("لم أسمع كلامًا واضحًا بعد. تحدث بصوتك الطبيعي لعدة ثوانٍ حتى تُحتسب العينة.")
+            onStatus("لم تكن الأربع ثواني واضحة بما يكفي. انتهى التسجيل؛ اضغط إعادة المحاولة وسجّل مرة واحدة بصوتك الطبيعي.")
+            runCatching { executor.execute {
+                runCatching { sharedAudio?.stop() }
+                onListeningChanged(false)
+                stop()
+            } }
             return
         }
 
@@ -283,6 +289,10 @@ class VoiceDistressEngine(
         try {
             executor.execute {
                 try {
+                    // Close microphone capture before expensive speaker-model inference.
+                    runCatching { sharedAudio?.stop() }
+                    onListeningChanged(false)
+                    onStatus("انتهى التسجيل. جارٍ تحليل بصمتك في الخلفية…")
                     processEnrollmentSample(readySample)
                 } finally {
                     synchronized(enrollmentBufferLock) {
@@ -314,7 +324,9 @@ class VoiceDistressEngine(
         if (!running.get() || !enrollmentMode) return
 
         if (vector == null) {
-            showHint("تم التقاط الصوت، لكن لم تكن العينة واضحة بما يكفي لاستخراج البصمة. تحدث بوضوح وبصوتك الطبيعي.")
+            enrollmentMode = false
+            stop()
+            onStatus("تعذر استخراج بصمة موثوقة من التسجيل. انتهى التسجيل ولن يُعاد تلقائيًا؛ اضغط إعادة المحاولة.")
             return
         }
 
