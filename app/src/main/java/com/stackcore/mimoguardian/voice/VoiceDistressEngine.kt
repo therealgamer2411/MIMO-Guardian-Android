@@ -135,7 +135,7 @@ class VoiceDistressEngine(
             }
             onStatus(
                 when {
-                    enroll -> "الميكروفون يعمل. نحتاج أربع عينات صوتية قصيرة؛ تحدث قليلًا في كل مرة."
+                    enroll -> "الميكروفون يعمل. نحتاج عينة صوتية واحدة مدتها 4 ثوانٍ."
                     pipeline.acousticAvailable -> "المراقبة تعمل محليًا: فهم الكلام وتحليل الأصوات من ميكروفون واحد."
                     else -> "المراقبة تعمل محليًا عبر فهم الكلام؛ مصنف الأصوات غير متاح حاليًا."
                 }
@@ -318,13 +318,7 @@ class VoiceDistressEngine(
             return
         }
 
-        if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
-            enrollmentVectors.add(vector)
-            onStatus(
-                "تم قبول العينة ${enrollmentVectors.size}/" +
-                    "${VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES}. استمر في الكلام لجمع العينة التالية."
-            )
-        }
+        if (enrollmentVectors.isEmpty()) enrollmentVectors.add(vector)
         if (enrollmentVectors.size >= VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
             runCatching { store.save(enrollmentVectors.toList()) }
                 .onSuccess {
@@ -397,9 +391,9 @@ class VoiceDistressEngine(
     companion object {
         private const val SAMPLE_RATE = 16_000f
         private const val MIN_DISTRESS_AUDIO_SAMPLES = 8_000
-        // Short sample window: 2.5 seconds total, with at least 1.5 seconds of actual speech.
-        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 40_000
-        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 24_000
+        // One enrollment sample: 4 seconds total, requiring at least 1 second of voiced audio.
+        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 64_000
+        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 16_000
         private const val MIN_ENROLLMENT_VOICED_FRAMES = 5
         private const val MIN_ENROLLMENT_VOICE_RMS = 0.010f
         private const val MIN_ENROLLMENT_VOICE_PEAK = 0.025f
