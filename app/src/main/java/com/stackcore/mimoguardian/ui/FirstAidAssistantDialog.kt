@@ -52,6 +52,7 @@ fun FirstAidAssistantDialog(
     var lastSpokenEntryAt by remember { mutableLongStateOf(0L) }
     var voiceListening by remember { mutableStateOf(false) }
     var pendingVoiceText by remember { mutableStateOf("") }
+    var showDeleteConfirmation by remember { mutableStateOf(false) }
 
     DisposableEffect(context) {
         lateinit var engineTts: TextToSpeech
@@ -146,6 +147,27 @@ fun FirstAidAssistantDialog(
         }
     }
 
+    fun deleteCurrentSession() {
+        val id = sessionId ?: return
+        scope.launch {
+            saving = true
+            storageError = ""
+            try {
+                val deleted = withContext(Dispatchers.IO) { store.delete(id) }
+                check(deleted) { "تعذر حذف السجل الطبي المحلي" }
+                entries = emptyList()
+                prompt = null
+                sessionId = null
+                showDeleteConfirmation = false
+                onDismiss()
+            } catch (error: Exception) {
+                storageError = error.localizedMessage ?: "تعذر حذف السجل الطبي المحلي"
+            } finally {
+                saving = false
+            }
+        }
+    }
+
     fun closeSession() {
         val id = sessionId
         if (id == null) {
@@ -197,6 +219,28 @@ fun FirstAidAssistantDialog(
         }
     }
 
+    if (showDeleteConfirmation) {
+        AlertDialog(
+            onDismissRequest = { if (!saving) showDeleteConfirmation = false },
+            title = { Text("حذف السجل الطبي؟") },
+            text = {
+                Text(
+                    "سيُحذف سجل هذه الجلسة ومفتاح تشفيرها من هذا الهاتف. لن يُرسل السجل إلى الطبيب أو لوحة التحكم، ولن يؤدي ذلك إلى إلغاء بلاغ الاستغاثة."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { deleteCurrentSession() }, enabled = !saving) {
+                    Text(if (saving) "جارٍ الحذف..." else "حذف السجل")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirmation = false }, enabled = !saving) {
+                    Text("إلغاء")
+                }
+            }
+        )
+    }
+
     Dialog(
         onDismissRequest = { closeSession() },
         properties = DialogProperties(
@@ -228,6 +272,12 @@ fun FirstAidAssistantDialog(
                     }
                     TextButton(onClick = { reportMode = !reportMode }) {
                         Text(if (reportMode) "المحادثة" else "تقرير الطبيب")
+                    }
+                    if (reportMode) {
+                        TextButton(
+                            onClick = { showDeleteConfirmation = true },
+                            enabled = !saving && sessionId != null
+                        ) { Text("حذف السجل") }
                     }
                     TextButton(onClick = { closeSession() }, enabled = !saving) { Text("إنهاء") }
                 }
