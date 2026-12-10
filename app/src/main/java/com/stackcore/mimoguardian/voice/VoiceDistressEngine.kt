@@ -32,10 +32,8 @@ class VoiceDistressEngine(
     private val store = VoiceBiometricStore(appContext)
     private val running = AtomicBoolean(false)
     private val enrollmentVectors = mutableListOf<FloatArray>()
-    // Moonshine may split one spoken sentence into several short transcript segments.
-    // Keep a bounded rolling buffer so speaker enrollment is not tied to ASR segmentation.
-    private val enrollmentAudioChunks = mutableListOf<FloatArray>()
-    private var enrollmentAudioSamples = 0
+    // Enrollment consumes the microphone PCM stream directly; it never depends on ASR transcripts.
+    private val enrollmentAudioBuffer = ArrayList<Float>()
     private var sharedAudio: SharedAudioTranscriber? = null
     private var speakerSpeechModel: Model? = null
     private var speakerModel: SpeakerModel? = null
@@ -55,8 +53,7 @@ class VoiceDistressEngine(
         stop()
         enrollmentMode = enroll
         enrollmentVectors.clear()
-        enrollmentAudioChunks.clear()
-        enrollmentAudioSamples = 0
+        enrollmentAudioBuffer.clear()
 
         try {
             speakerSpeechModel = Model(speakerSpeechModelPath)
@@ -75,6 +72,12 @@ class VoiceDistressEngine(
                 modelRootPath = moonshineModelRootPath,
                 useDistressKeyterms = !enroll,
                 enableAcousticEvents = !enroll,
+                onAudioFrame = { frame ->
+                    if (enroll && running.get()) {
+                        runCatching { executor.execute { handleEnrollmentAudioFrame(frame) } }
+                            .onFailure { onStatus("تعذر تجهيز عينة الصوت: ${it.message ?: "خطأ"}") }
+                    }
+                },
                 onPartialText = { text ->
                     if (running.get() && text.isNotBlank()) onPartialSpeech(text)
                 },
@@ -150,67 +153,8 @@ class VoiceDistressEngine(
         val audio = line.audioData
         if (audio == null || audio.isEmpty()) return
 
-        if (enrollmentMode) {
-            synchronized(enrollmentVectors) {
-                if (!running.get() || !enrollmentMode) return
-                // Preserve short recognized fragments and join them until there is enough
-                // speech for a speaker vector. This avoids rejecting normal ASR segmentation.
-                enrollmentAudioChunks.add(audio.copyOf())
-                enrollmentAudioSamples += audio.size
-                if (enrollmentAudioSamples < MIN_ENROLLMENT_AUDIO_SAMPLES) {
-                    onStatus("التقطت صوتك — جاري تجميع العينة (${(enrollmentAudioSamples * 100f / MIN_ENROLLMENT_AUDIO_SAMPLES).toInt().coerceIn(0, 99)}%). استمر في الكلام بشكل طبيعي.")
-                    return
-                }
-
-                var combined = FloatArray(enrollmentAudioSamples)
-                var offset = 0
-                enrollmentAudioChunks.forEach { chunk ->
-                    System.arraycopy(chunk, 0, combined, offset, chunk.size)
-                    offset += chunk.size
-                }
-
-                val vector = extractSpeakerVector(
-                    combined,
-                    MIN_ENROLLMENT_SPEAKER_FRAMES,
-                    MIN_ENROLLMENT_AUDIO_SAMPLES
-                )
-                if (!running.get() || !enrollmentMode) return
-                if (vector == null) {
-                    // Keep at most six seconds to bound memory and allow another fragment
-                    // to improve the sample instead of throwing away the user's speech.
-                    val keepSamples = MAX_ENROLLMENT_AUDIO_SAMPLES
-                    if (combined.size > keepSamples) combined = combined.copyOfRange(combined.size - keepSamples, combined.size)
-                    enrollmentAudioChunks.clear()
-                    enrollmentAudioChunks.add(combined)
-                    enrollmentAudioSamples = combined.size
-                    showHint("الصوت وصل، لكن لم تكتمل بيانات بصمة المتحدث بعد. قرّب الهاتف وتحدث بصوتك الطبيعي دون استعجال.")
-                    return
-                }
-
-                enrollmentAudioChunks.clear()
-                enrollmentAudioSamples = 0
-                if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
-                    enrollmentVectors.add(vector)
-                    onStatus(
-                        "تم قبول العينة ${enrollmentVectors.size}/" +
-                            "${VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES}. خذ نفسًا ثم قل جملة أخرى."
-                    )
-                }
-                if (enrollmentVectors.size >= VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
-                    runCatching { store.save(enrollmentVectors.toList()) }
-                        .onSuccess {
-                            enrollmentMode = false
-                            onStatus("اكتمل تسجيل بصمة صاحب الحساب محليًا.")
-                            stop()
-                            onEnrolled()
-                        }
-                        .onFailure {
-                            onStatus("فشل حفظ بصمة الصوت: ${it.message ?: "خطأ"}")
-                        }
-                }
-            }
-            return
-        }
+        // Enrollment is handled from raw PCM frames, not transcript completion events.
+        if (enrollmentMode) return
 
         // Do not run the speaker model over ordinary conversation; only examine a completed
         // utterance after Moonshine has recognized a possible distress phrase.
@@ -240,6 +184,61 @@ class VoiceDistressEngine(
         if (now - lastAlertAt < ALERT_COOLDOWN_MS) return
         lastAlertAt = now
         onOwnerDistress(text, score)
+    }
+
+    /**
+     * Collects actual microphone PCM independently of speech recognition.
+     * Short pauses or ASR segmentation therefore cannot discard a user's sample.
+     */
+    private fun handleEnrollmentAudioFrame(frame: FloatArray) {
+        if (!running.get() || !enrollmentMode || frame.isEmpty()) return
+        enrollmentAudioBuffer.ensureCapacity(enrollmentAudioBuffer.size + frame.size)
+        frame.forEach { enrollmentAudioBuffer.add(it) }
+
+        if (enrollmentAudioBuffer.size < MIN_ENROLLMENT_AUDIO_SAMPLES) {
+            val percent = (enrollmentAudioBuffer.size * 100f / MIN_ENROLLMENT_AUDIO_SAMPLES)
+                .toInt().coerceIn(0, 99)
+            onStatus("الميكروفون يلتقط صوتك — تجميع العينة $percent٪. استمر في الكلام بشكل طبيعي.")
+            return
+        }
+
+        val sample = FloatArray(MIN_ENROLLMENT_AUDIO_SAMPLES) { enrollmentAudioBuffer[it] }
+        val vector = extractSpeakerVector(
+            sample,
+            MIN_ENROLLMENT_SPEAKER_FRAMES,
+            MIN_ENROLLMENT_AUDIO_SAMPLES
+        )
+        if (!running.get() || !enrollmentMode) return
+
+        if (vector == null) {
+            // Slide the window by one second and try again with fresh speech.
+            repeat(minOf(SAMPLE_RATE.toInt(), enrollmentAudioBuffer.size)) {
+                enrollmentAudioBuffer.removeAt(0)
+            }
+            showHint("الصوت وصل للميكروفون. أحتاج كلامًا أوضح قليلًا؛ قرّب الهاتف وتحدث بصوتك الطبيعي.")
+            return
+        }
+
+        enrollmentAudioBuffer.clear()
+        if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
+            enrollmentVectors.add(vector)
+            onStatus(
+                "تم قبول العينة ${enrollmentVectors.size}/" +
+                    "${VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES}. استمر في الكلام لجمع العينة التالية."
+            )
+        }
+        if (enrollmentVectors.size >= VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
+            runCatching { store.save(enrollmentVectors.toList()) }
+                .onSuccess {
+                    enrollmentMode = false
+                    onStatus("اكتمل تسجيل بصمة صاحب الحساب محليًا.")
+                    stop()
+                    onEnrolled()
+                }
+                .onFailure {
+                    onStatus("فشل حفظ بصمة الصوت: ${it.message ?: "خطأ"}")
+                }
+        }
     }
 
     private fun extractSpeakerVector(
@@ -301,7 +300,6 @@ class VoiceDistressEngine(
         private const val SAMPLE_RATE = 16_000f
         private const val MIN_DISTRESS_AUDIO_SAMPLES = 8_000
         private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 48_000
-        private const val MAX_ENROLLMENT_AUDIO_SAMPLES = 96_000
         private const val MIN_VECTOR_SIZE = 64
         private const val MIN_VECTOR_ENERGY = 1e-10
         private const val MIN_DISTRESS_SPEAKER_FRAMES = 50

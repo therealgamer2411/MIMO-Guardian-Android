@@ -25,6 +25,7 @@ internal class SharedAudioTranscriber(
     private val modelRootPath: String,
     private val useDistressKeyterms: Boolean,
     private val enableAcousticEvents: Boolean,
+    private val onAudioFrame: (FloatArray) -> Unit = {},
     private val onPartialText: (String) -> Unit,
     private val onCompletedLine: (ai.moonshine.voice.TranscriptLine) -> Unit,
     private val onAcousticEvidence: (String, Float) -> Unit,
@@ -148,6 +149,8 @@ internal class SharedAudioTranscriber(
                 val pcm16k = resampler?.process(source) ?: source
                 if (pcm16k.isEmpty()) continue
 
+                // Enrollment can consume the same local PCM stream without waiting for ASR.
+                onAudioFrame(pcm16k)
                 // Both models receive the same captured samples; no second AudioRecord is opened.
                 transcriber?.addAudio(pcm16k, TARGET_RATE)
                 feedYamnet(pcm16k)
