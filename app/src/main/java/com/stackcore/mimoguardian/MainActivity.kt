@@ -141,12 +141,28 @@ private fun GuardianApplicationUi() {
         if (granted) ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(pendingVoiceAction))
         else serviceStatus = "لم يتم منح إذن الميكروفون"
     }
+    // Ask for microphone access on the first app launch, before the user reaches voice setup.
+    // Granting permission alone never starts recording or the microphone service.
+    val startupMicPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        serviceStatus = if (granted) "إذن الميكروفون جاهز — لن يبدأ التسجيل إلا عند تفعيلك له."
+        else "لم يُمنح إذن الميكروفون؛ يمكنك منحه لاحقًا عند إعداد الاستغاثة الصوتية."
+    }
     val fallPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         if (grants.values.all { it }) {
             ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_FALL))
             relayEnabled = true
             fallEnabled = true
         } else serviceStatus = "يلزم منح صلاحيات الموقع والأجهزة القريبة لتفعيل اكتشاف السقوط"
+    }
+
+    LaunchedEffect(Unit) {
+        val micPrefs = context.getSharedPreferences("mimo_first_run", android.content.Context.MODE_PRIVATE)
+        val alreadyAsked = micPrefs.getBoolean("microphone_permission_prompted_v1", false)
+        val micGranted = ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!alreadyAsked && !micGranted) {
+            micPrefs.edit().putBoolean("microphone_permission_prompted_v1", true).apply()
+            startupMicPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     LaunchedEffect(Unit) {
