@@ -21,13 +21,32 @@ class VoiceModelInstaller(context: Context) {
 
             val moonshineRoot = File(root, "moonshine")
             val moonshineDirectory = File(moonshineRoot, "stt-ar-2")
+            val speakerSpeechRoot = File(root, "vosk-speaker-ar")
+            val speakerRoot = File(root, "speaker")
+
+            val moonshineReady = MOONSHINE_FILES.all { (name, size) ->
+                File(moonshineDirectory, name).let { it.isFile && it.length() == size }
+            }
+            val speakerSpeechReady = findDirectory(speakerSpeechRoot) {
+                File(it, "am/final.mdl").isFile && File(it, "conf").isDirectory
+            } != null
+            val speakerReady = findDirectory(speakerRoot) {
+                File(it, "final.ext.raw").isFile && File(it, "mfcc.conf").isFile
+            } != null
+
+            // The embedded Arabic Vosk archive expands to hundreds of megabytes.
+            // Fail early with a clear message instead of leaving a half-installed model
+            // when the device runs out of storage during first-time setup.
+            if (!moonshineReady || !speakerSpeechReady || !speakerReady) {
+                val available = appContext.filesDir.usableSpace
+                check(VoiceModelStoragePolicy.hasEnoughSpace(available)) {
+                    VoiceModelStoragePolicy.insufficientStorageMessage(available)
+                }
+            }
+
             installMoonshineFiles(moonshineDirectory, onProgress)
 
-            val speakerSpeechRoot = File(root, "vosk-speaker-ar")
-            if (findDirectory(speakerSpeechRoot) {
-                    File(it, "am/final.mdl").isFile && File(it, "conf").isDirectory
-                } == null
-            ) {
+            if (!speakerSpeechReady) {
                 onProgress("تهيئة محرك بصمة المتحدث المحلي...")
                 extractBundledArchive(
                     "voice_models/vosk-model-small-ar-tn-0.1-linto.zip",
@@ -35,11 +54,7 @@ class VoiceModelInstaller(context: Context) {
                 ) { File(it, "am/final.mdl").isFile && File(it, "conf").isDirectory }
             }
 
-            val speakerRoot = File(root, "speaker")
-            if (findDirectory(speakerRoot) {
-                    File(it, "final.ext.raw").isFile && File(it, "mfcc.conf").isFile
-                } == null
-            ) {
+            if (!speakerReady) {
                 onProgress("تهيئة نموذج بصمة صاحب الهاتف...")
                 extractBundledArchive(
                     "voice_models/vosk-model-spk-0.4.zip",
@@ -62,19 +77,8 @@ class VoiceModelInstaller(context: Context) {
         }
 
     private fun installMoonshineFiles(destination: File, onProgress: (String) -> Unit) {
-        val expectedFiles = listOf(
-            "adapter.ort" to 1_318_472L,
-            "cross_kv.ort" to 1_288_120L,
-            "decoder_kv.ort" to 19_717_336L,
-            "encoder.ort" to 7_772_792L,
-            "frontend.model.ort" to 23_176L,
-            "frontend.weights.ort" to 2_093_280L,
-            "streaming_config.json" to 509L,
-            "tokenizer.bin" to 135_726L
-        )
-
-        val isComplete = destination.isDirectory && expectedFiles.all { (name, size) ->
-            File(destination, name).isFile && File(destination, name).length() == size
+        val isComplete = destination.isDirectory && MOONSHINE_FILES.all { (name, size) ->
+            File(destination, name).let { it.isFile && it.length() == size }
         }
         if (isComplete) return
 
@@ -83,7 +87,7 @@ class VoiceModelInstaller(context: Context) {
         staging.deleteRecursively()
         check(staging.mkdirs() || staging.isDirectory) { "تعذر تجهيز ملفات نموذج Moonshine" }
         try {
-            expectedFiles.forEach { (name, expectedSize) ->
+            MOONSHINE_FILES.forEach { (name, expectedSize) ->
                 val output = File(staging, name)
                 appContext.assets.open("voice_models/moonshine-ar/stt-ar-2/$name").use { input ->
                     FileOutputStream(output).buffered().use { sink -> input.copyTo(sink) }
@@ -153,4 +157,33 @@ class VoiceModelInstaller(context: Context) {
         val speakerSpeechModelPath: String,
         val speakerModelPath: String
     )
+
+    companion object {
+        private val MOONSHINE_FILES = listOf(
+            "adapter.ort" to 1_318_472L,
+            "cross_kv.ort" to 1_288_120L,
+            "decoder_kv.ort" to 19_717_336L,
+            "encoder.ort" to 7_772_792L,
+            "frontend.model.ort" to 23_176L,
+            "frontend.weights.ort" to 2_093_280L,
+            "streaming_config.json" to 509L,
+            "tokenizer.bin" to 135_726L
+        )
+    }
+}
+
+/** Storage guard for first-run extraction of the fully bundled offline voice models. */
+internal object VoiceModelStoragePolicy {
+    const val MINIMUM_FREE_BYTES = 360L * 1024L * 1024L
+
+    fun hasEnoughSpace(availableBytes: Long): Boolean =
+        availableBytes >= MINIMUM_FREE_BYTES
+
+    fun insufficientStorageMessage(availableBytes: Long): String {
+        val availableMb = (availableBytes.coerceAtLeast(0L) / (1024L * 1024L))
+        val requiredMb = (MINIMUM_FREE_BYTES / (1024L * 1024L))
+        return "مساحة التخزين الحرة غير كافية لتجهيز نماذج الصوت دون اتصال. " +
+            "المتاح حاليًا ${availableMb}MB، والمطلوب نحو ${requiredMb}MB على الأقل. " +
+            "حرّر مساحة ثم أعد المحاولة؛ لن يتم تنزيل أي نموذج من الإنترنت."
+    }
 }
