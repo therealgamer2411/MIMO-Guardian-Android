@@ -30,6 +30,7 @@ import com.stackcore.mimoguardian.sensor.PossibleFallCandidate
 import com.stackcore.mimoguardian.platform.GuardianLocationTracker
 import com.stackcore.mimoguardian.voice.VoiceDistressEngine
 import com.stackcore.mimoguardian.voice.VoiceModelInstaller
+import com.stackcore.mimoguardian.voice.TransientVoiceTranscript
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -394,8 +395,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             },
             onPartialSpeech = { partial ->
                 if (voicePipelineGeneration == generation && voiceEngine === engine) {
+                    TransientVoiceTranscript.publish(partial)
                     runtimePrefs().edit()
-                        .putString(KEY_VOICE_PARTIAL, partial.take(90))
                         .putLong(KEY_VOICE_LAST_ACTIVITY, System.currentTimeMillis())
                         .apply()
                 }
@@ -408,9 +409,9 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 }
             })
         voiceEngine = engine
+        TransientVoiceTranscript.clear()
         runtimePrefs().edit()
             .putBoolean(KEY_VOICE_LISTENING, false)
-            .putString(KEY_VOICE_PARTIAL, "")
             .apply()
 
         voiceSetupJob = serviceScope.launch {
@@ -445,10 +446,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         voiceSetupJob = null
         voiceEngine?.stop()
         voiceEngine = null
+        TransientVoiceTranscript.clear()
         runtimePrefs().edit()
             .putBoolean(KEY_VOICE_ENABLED, false)
             .putBoolean(KEY_VOICE_LISTENING, false)
-            .putString(KEY_VOICE_PARTIAL, "")
             .apply()
         updateServiceNotification("تم إيقاف المراقبة الصوتية")
     }
@@ -918,7 +919,6 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         const val KEY_VOICE_ENABLED = "voice_enabled"
         const val KEY_VOICE_ENROLLED = "voice_enrolled"
         const val KEY_VOICE_LISTENING = "voice_listening"
-        const val KEY_VOICE_PARTIAL = "voice_partial"
         const val KEY_VOICE_LAST_ACTIVITY = "voice_last_activity"
         const val KEY_FALL_PENDING = "fall_pending"
         const val KEY_FALL_STARTED_AT = "fall_started_at"
