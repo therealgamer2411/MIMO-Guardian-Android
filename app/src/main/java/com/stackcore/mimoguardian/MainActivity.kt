@@ -687,7 +687,7 @@ private fun DashboardFeatureScreen(
             Text("MIMO", color = Teal, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
         }
         Surface(
-            color = White,
+            color = SurfaceDark,
             shape = RoundedCornerShape(26.dp),
             border = BorderStroke(1.dp, Line),
             modifier = Modifier.fillMaxWidth()
@@ -864,7 +864,7 @@ private fun FeatureNavigationCard(
     val stateColor = if (active) Color(0xFF35D6A1) else Color(0xFFFFB84D)
     Surface(
         modifier = modifier.heightIn(min = 122.dp).clickable(onClick = onClick),
-        color = White,
+        color = SurfaceDark,
         shape = RoundedCornerShape(21.dp),
         border = BorderStroke(1.dp, if (active) Color(0xFF167B83) else Line),
         shadowElevation = if (active) 5.dp else 1.dp
@@ -938,7 +938,7 @@ private fun HeroEmergencyCard(protected: Boolean, onSos: () -> Unit) {
                 Spacer(Modifier.weight(1f))
                 Box(Modifier.size(10.dp).clip(CircleShape).background(if (protected) Color(0xFF8DE2B9) else Gold))
             }
-            Text("حمايتك أقرب\nمما تتخيل.", color = White, fontSize = 29.sp, lineHeight = 37.sp, fontWeight = FontWeight.Black)
+            Text("حمايتك أقرب\nمما تتخيل.", color = SurfaceDark, fontSize = 29.sp, lineHeight = 37.sp, fontWeight = FontWeight.Black)
             Text(
                 if (protected) "هناك مسارات حماية مفعّلة على هاتفك. يمكنك طلب المساعدة فورًا أو مراجعة إعدادات الحماية." else "جهّز وسائل الحماية، واحتفظ بزر الاستغاثة جاهزًا للاستخدام وقت الحاجة.",
                 color = Color(0xFFD8EEE6), fontSize = 12.sp, lineHeight = 20.sp
@@ -974,7 +974,7 @@ private fun SectionHeading(title: String, subtitle: String) {
 
 @Composable
 private fun MetricCard(label: String, value: String, active: Boolean, modifier: Modifier = Modifier, symbol: String) {
-    Surface(modifier, color = White, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line)) {
+    Surface(modifier, color = SurfaceDark, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line)) {
         Column(Modifier.padding(vertical = 13.dp, horizontal = 7.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(symbol, color = if (active) Teal else Muted, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Text(value, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
@@ -993,7 +993,7 @@ private fun StatusPill(text: String, active: Boolean) {
 
 @Composable
 private fun FeatureSummary(title: String, description: String, active: Boolean, action: String, onClick: () -> Unit) {
-    Surface(color = White, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    Surface(color = SurfaceDark, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(if (active) Mint else Canvas), contentAlignment = Alignment.Center) {
                 Text(if (active) "✓" else "◇", color = if (active) Teal else Blue, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -1009,7 +1009,7 @@ private fun FeatureSummary(title: String, description: String, active: Boolean, 
 
 @Composable
 private fun FeatureCard(title: String, description: String, action: String, active: Boolean, onClick: () -> Unit) {
-    Surface(color = White, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
+    Surface(color = SurfaceDark, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
@@ -1025,7 +1025,7 @@ private fun FeatureCard(title: String, description: String, action: String, acti
 
 @Composable
 private fun ActionTile(title: String, subtitle: String, trailing: String, onClick: () -> Unit) {
-    Surface(color = White, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    Surface(color = SurfaceDark, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -1038,7 +1038,7 @@ private fun ActionTile(title: String, subtitle: String, trailing: String, onClic
 
 @Composable
 private fun ProfilePanel(name: String, email: String, onClick: () -> Unit) {
-    Surface(color = White, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    Surface(color = SurfaceDark, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.padding(17.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
             Box(Modifier.size(48.dp).clip(CircleShape).background(Mint), contentAlignment = Alignment.Center) {
                 Text("M", color = Teal, fontSize = 22.sp, fontWeight = FontWeight.Black)
@@ -1056,7 +1056,7 @@ private fun ProfilePanel(name: String, email: String, onClick: () -> Unit) {
 @Composable
 private fun EmergencyHistoryList(items: List<EmergencyEntity>) {
     if (items.isEmpty()) {
-        Surface(color = White, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
+        Surface(color = SurfaceDark, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(25.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("◎", color = Teal, fontSize = 30.sp)
                 Text("لا توجد بلاغات محفوظة بعد", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -1073,7 +1073,7 @@ private fun EmergencyHistoryList(items: List<EmergencyEntity>) {
                 else -> "بلاغ طوارئ"
             }
             val isActive = item.status == "ACTIVE"
-            Surface(color = White, shape = RoundedCornerShape(19.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = SurfaceDark, shape = RoundedCornerShape(19.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(kindLabel, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
