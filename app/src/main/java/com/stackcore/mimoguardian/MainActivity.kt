@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -39,26 +40,28 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.stackcore.mimoguardian.mesh.GuardianMeshService
+import com.stackcore.mimoguardian.voice.TransientVoiceTranscript
 import com.stackcore.mimoguardian.platform.GuardianPermissionPolicy
 import com.stackcore.mimoguardian.ui.TrustedContactsDialog
 import com.stackcore.mimoguardian.ui.FirstAidAssistantDialog
 import com.stackcore.mimoguardian.ui.MimoOnboardingScreen
 import kotlinx.coroutines.delay
 
-private val Ink = Color(0xFF173B35)
-private val Navy = Color(0xFF123B36)
-private val NavySoft = Color(0xFF24564E)
-private val Blue = Color(0xFF287A78)
-private val Teal = Color(0xFF168477)
-private val Mint = Color(0xFFE2F2EC)
-private val Gold = Color(0xFFE6B85C)
-private val Canvas = Color(0xFFF3F7F4)
-private val Muted = Color(0xFF71837D)
-private val Line = Color(0xFFE1EAE5)
+private val Ink = Color(0xFFEAF3FF)
+private val Navy = Color(0xFF06152F)
+private val NavySoft = Color(0xFF0B2B58)
+private val Blue = Color(0xFF1675D1)
+private val Teal = Color(0xFF16B8E8)
+private val Mint = Color(0xFF0B3150)
+private val Gold = Color(0xFFF5C45D)
+private val Canvas = Color(0xFF050D20)
+private val Muted = Color(0xFFA7B8D0)
+private val Line = Color(0xFF1B3557)
 private val White = Color(0xFFFFFFFF)
-private val Danger = Color(0xFFD94F5C)
-private val SoftBlue = Color(0xFFE8F1F5)
-private val SoftAmber = Color(0xFFFFF4DF)
+private val SurfaceDark = Color(0xFF0C1B35)
+private val Danger = Color(0xFFFF435B)
+private val SoftBlue = Color(0xFF102B4A)
+private val SoftAmber = Color(0xFF382B18)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -86,6 +89,7 @@ private fun GuardianApplicationUi() {
     var showProfile by remember { mutableStateOf(false) }
     var showDemo by remember { mutableStateOf(false) }
     var showMedic by remember { mutableStateOf(false) }
+    var activeSosId by remember { mutableStateOf<String?>(null) }
     var voiceEnabled by remember { mutableStateOf(false) }
     var voiceListening by remember { mutableStateOf(false) }
     var voicePartial by remember { mutableStateOf("") }
@@ -132,12 +136,17 @@ private fun GuardianApplicationUi() {
     val manualSosLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         if (grants.values.all { it }) {
             ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
-            showMedic = true
         } else serviceStatus = "لم تُمنح كل صلاحيات إرسال الاستغاثة"
     }
     val voicePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(pendingVoiceAction))
         else serviceStatus = "لم يتم منح إذن الميكروفون"
+    }
+    // Ask for microphone access on the first app launch, before the user reaches voice setup.
+    // Granting permission alone never starts recording or the microphone service.
+    val startupMicPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        serviceStatus = if (granted) "إذن الميكروفون جاهز — لن يبدأ التسجيل إلا عند تفعيلك له."
+        else "لم يُمنح إذن الميكروفون؛ يمكنك منحه لاحقًا عند إعداد الاستغاثة الصوتية."
     }
     val fallPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         if (grants.values.all { it }) {
@@ -148,11 +157,35 @@ private fun GuardianApplicationUi() {
     }
 
     LaunchedEffect(Unit) {
+        val micPrefs = context.getSharedPreferences("mimo_first_run", android.content.Context.MODE_PRIVATE)
+        val alreadyAsked = micPrefs.getBoolean("microphone_permission_prompted_v1", false)
+        val micGranted = ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!alreadyAsked && !micGranted) {
+            micPrefs.edit().putBoolean("microphone_permission_prompted_v1", true).apply()
+            startupMicPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(Unit) {
         val repository = (context.applicationContext as GuardianApplication).emergencyRepository
         val localOriginId = com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator(com.stackcore.mimoguardian.security.GuardianCrypto()).localOriginId()
         while (true) {
-            recentHistory = runCatching { repository.recentHistory(30) }.getOrDefault(recentHistory)
-            hasActiveLocalIncident = runCatching { repository.activeForOrigin(localOriginId, System.currentTimeMillis()).any { it.status.name == "ACTIVE" } }.getOrDefault(hasActiveLocalIncident)
+            val history = runCatching { repository.recentHistory(30) }.getOrDefault(recentHistory)
+            recentHistory = history
+            val activePackets = runCatching {
+                repository.activeForOrigin(localOriginId, System.currentTimeMillis())
+            }.getOrDefault(emptyList())
+            val newestActivePacket = activePackets.maxByOrNull { it.createdAtEpochMs }
+            val newestLocalHistory = history
+                .filter { it.originId == localOriginId }
+                .maxByOrNull { it.createdAtEpochMs }
+            activeSosId = newestActivePacket?.sosId ?: newestLocalHistory?.sosId
+            hasActiveLocalIncident = activePackets.isNotEmpty()
+            if (newestActivePacket != null) {
+                val medicalPrefs = context.getSharedPreferences("mimo_medical_assistant", android.content.Context.MODE_PRIVATE)
+                val alreadyPrompted = medicalPrefs.getString("last_prompted_sos_id", null)
+                if (alreadyPrompted != newestActivePacket.sosId) showMedic = true
+            }
             bluetoothEnabled = adapterEnabled()
             setupPermissionsGranted = GuardianPermissionPolicy.missing(
                 context,
@@ -167,8 +200,9 @@ private fun GuardianApplicationUi() {
             fallEnabled = runtime.getBoolean(GuardianMeshService.KEY_FALL_ENABLED, false)
             voiceEnabled = runtime.getBoolean(GuardianMeshService.KEY_VOICE_ENABLED, false)
             voiceListening = runtime.getBoolean(GuardianMeshService.KEY_VOICE_LISTENING, false)
-            voicePartial = runtime.getString(GuardianMeshService.KEY_VOICE_PARTIAL, "") ?: ""
-            voiceLastActivityAt = runtime.getLong(GuardianMeshService.KEY_VOICE_LAST_ACTIVITY, 0L)
+            val voiceTranscript = TransientVoiceTranscript.snapshot()
+            voicePartial = voiceTranscript.text
+            voiceLastActivityAt = voiceTranscript.updatedAtEpochMs
             fallPending = runtime.getBoolean(GuardianMeshService.KEY_FALL_PENDING, false)
             val fallStartedAt = runtime.getLong(GuardianMeshService.KEY_FALL_STARTED_AT, 0L)
             fallSecondsRemaining = if (fallPending && fallStartedAt > 0L) {
@@ -198,7 +232,7 @@ private fun GuardianApplicationUi() {
     }
 
     if (showContacts) TrustedContactsDialog(onDismiss = { showContacts = false })
-    if (showMedic) FirstAidAssistantDialog(onDismiss = { showMedic = false })
+    if (showMedic) FirstAidAssistantDialog(onDismiss = { showMedic = false }, sosId = activeSosId)
 
     if (showProfile) {
         AlertDialog(
@@ -226,9 +260,9 @@ private fun GuardianApplicationUi() {
         )
     }
 
-    val scheme = lightColorScheme(
-        primary = Blue, onPrimary = White, secondary = Teal, onSecondary = White,
-        background = Canvas, onBackground = Ink, surface = White, onSurface = Ink,
+    val scheme = darkColorScheme(
+        primary = Blue, onPrimary = Color.White, secondary = Teal, onSecondary = Color.White,
+        background = Canvas, onBackground = Ink, surface = SurfaceDark, onSurface = Ink,
         error = Danger, outline = Line
     )
     MaterialTheme(colorScheme = scheme) {
@@ -242,6 +276,7 @@ private fun GuardianApplicationUi() {
                     bluetoothReady = bluetoothEnabled,
                     locationReady = locationEnabled,
                     voiceEnrolled = voiceEnrolled,
+                    voiceListening = voiceListening,
                     voiceStatus = serviceStatus,
                     onSaveProfile = { name, email ->
                         profileStore.save(name, email)
@@ -257,9 +292,11 @@ private fun GuardianApplicationUi() {
                         }
                     },
                     onStartVoiceEnrollment = {
+                        val action = if (voiceListening) GuardianMeshService.ACTION_FINISH_VOICE_ENROLLMENT
+                            else GuardianMeshService.ACTION_ENROLL_VOICE
                         pendingVoiceAction = GuardianMeshService.ACTION_ENROLL_VOICE
                         if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-                            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENROLL_VOICE))
+                            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(action))
                         else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
                     },
                     onSkipVoice = {
@@ -303,7 +340,6 @@ private fun GuardianApplicationUi() {
                         val missing = GuardianPermissionPolicy.missing(context, required)
                         if (missing.isEmpty()) {
                             ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
-                            showMedic = true
                         } else manualSosLauncher.launch(missing.toTypedArray())
                     },
                     onToggleFall = {
@@ -478,7 +514,7 @@ private fun OnePageDashboard(
                     else -> "تحتاج إعدادًا"
                 },
                 symbol = "◖",
-                active = voiceListening,
+                active = voiceEnabled,
                 modifier = Modifier.weight(1f),
                 onClick = { activeSection = DashboardSection.VOICE }
             )
@@ -559,7 +595,7 @@ private fun OnePageDashboard(
         }
 
         Surface(
-            color = White,
+            color = SurfaceDark,
             shape = RoundedCornerShape(20.dp),
             border = BorderStroke(1.dp, Line),
             modifier = Modifier.fillMaxWidth()
@@ -667,10 +703,10 @@ private fun DashboardFeatureScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("رجوع", color = Teal, fontWeight = FontWeight.Bold) }
             Spacer(Modifier.weight(1f))
-            Text(".mimo", color = Teal, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+            Text("MIMO", color = Teal, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
         }
         Surface(
-            color = White,
+            color = SurfaceDark,
             shape = RoundedCornerShape(26.dp),
             border = BorderStroke(1.dp, Line),
             modifier = Modifier.fillMaxWidth()
@@ -696,6 +732,29 @@ private fun DashboardFeatureScreen(
                             if (voiceEnrolled) "حالة البصمة: مسجلة على هذا الهاتف." else "لم تُسجل بصمة صوت صاحب الحساب بعد.",
                             color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                         )
+                        if (voiceListening) {
+                            Surface(
+                                color = Color(0xFFE8F6EE),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        Modifier.size(11.dp).clip(CircleShape).background(Color(0xFF16A36A))
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("الميكروفون يستمع الآن", color = Color(0xFF146B49), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text("تحليل الكلام محليًا على الهاتف", color = Color(0xFF4F7865), fontSize = 10.sp)
+                                    }
+                                }
+                            }
+                        } else if (voiceEnabled) {
+                            Text("المراقبة مفعّلة لكن الميكروفون ليس في حالة استماع. راجع حالة الخدمة أدناه.", color = Danger, fontSize = 11.sp, lineHeight = 17.sp)
+                        }
                         if (voicePartial.isNotBlank()) {
                             Surface(color = Mint, shape = RoundedCornerShape(13.dp), modifier = Modifier.fillMaxWidth()) {
                                 Text("آخر نص التقطه الميكروفون: $voicePartial", color = Teal, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
@@ -821,24 +880,37 @@ private fun FeatureNavigationCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val stateColor = if (active) Color(0xFF35D6A1) else Color(0xFFFFB84D)
     Surface(
-        modifier = modifier.heightIn(min = 112.dp).clickable(onClick = onClick),
-        color = White,
+        modifier = modifier.heightIn(min = 122.dp).clickable(onClick = onClick),
+        color = SurfaceDark,
         shape = RoundedCornerShape(21.dp),
-        border = BorderStroke(1.dp, if (active) Color(0xFFC8E4D9) else Line),
-        shadowElevation = 1.dp
+        border = BorderStroke(1.dp, if (active) Color(0xFF167B83) else Line),
+        shadowElevation = if (active) 5.dp else 1.dp
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(if (active) Mint else SoftBlue),
+                    Modifier.size(40.dp).clip(RoundedCornerShape(13.dp))
+                        .background(if (active) Color(0xFF0D4050) else SoftBlue),
                     contentAlignment = Alignment.Center
-                ) { Text(symbol, color = if (active) Teal else Blue, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+                ) {
+                    Text(symbol, color = if (active) Color(0xFF51D9FF) else Muted, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                }
                 Spacer(Modifier.weight(1f))
-                Text("‹", color = Teal, fontSize = 22.sp)
+                Surface(color = if (active) Color(0xFF103F3C) else Color(0xFF3B2C1A), shape = CircleShape) {
+                    Row(
+                        Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(stateColor))
+                        Text(if (active) "يعمل" else "متوقف", color = stateColor, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
             }
             Text(title, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-            Text(status, color = if (active) Teal else Muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            Text(status, color = if (active) Color(0xFF70DDBB) else Muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -858,60 +930,74 @@ private fun QuickStartStep(number: String, title: String, description: String) {
 
 @Composable
 private fun HeaderBlock(subtitle: String) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(".mimo", color = Teal, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 3.sp)
-            Text("GUARDIAN", color = Navy, fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+    Row(
+        Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("MIMO GUARDIAN", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Black, letterSpacing = 1.1.sp)
             Text(subtitle, color = Muted, fontSize = 11.sp)
         }
-        Box(Modifier.size(54.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Navy, Blue))), contentAlignment = Alignment.Center) {
-            Text("M", color = Gold, fontSize = 30.sp, fontWeight = FontWeight.Black)
+        Box(
+            Modifier.size(48.dp).clip(RoundedCornerShape(16.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF153D67), Color(0xFF0B1B32))))
+                .border(1.dp, Color(0xFF27577E), RoundedCornerShape(16.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("〰", color = Teal, fontSize = 28.sp, fontWeight = FontWeight.Black)
         }
     }
-}
-
-@Composable
+}@Composable
 private fun HeroEmergencyCard(protected: Boolean, onSos: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(30.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF0E4038), Color(0xFF176B5C), Color(0xFF27877A))))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF102E50), Color(0xFF0B1C35), Color(0xFF071426))))
+            .border(1.dp, Color(0xFF23486B), RoundedCornerShape(28.dp))
     ) {
-        Column(Modifier.padding(21.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Box(
+            Modifier.size(190.dp).align(Alignment.TopEnd).offset(x = 55.dp, y = (-55).dp)
+                .clip(CircleShape).background(Brush.radialGradient(listOf(Color(0x5537BDEB), Color.Transparent)))
+        )
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(color = Color(0x2BFFFFFF), shape = CircleShape) {
-                    Text("MIMO  •  PERSONAL SAFETY", color = Color(0xFFE7F5EF), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp))
+                Surface(color = Color(0xFF163B5A), shape = RoundedCornerShape(30.dp)) {
+                    Text(
+                        "PERSONAL SAFETY SYSTEM",
+                        color = Color(0xFF8EDCF5), fontSize = 8.sp, fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                    )
                 }
                 Spacer(Modifier.weight(1f))
-                Box(Modifier.size(10.dp).clip(CircleShape).background(if (protected) Color(0xFF8DE2B9) else Gold))
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (protected) Color(0xFF4ED6A0) else Gold))
+                Spacer(Modifier.width(6.dp))
+                Text(if (protected) "مفعّل" else "جاهز", color = if (protected) Color(0xFF72E0B2) else Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
-            Text("حمايتك أقرب\nمما تتخيل.", color = White, fontSize = 29.sp, lineHeight = 37.sp, fontWeight = FontWeight.Black)
+            Text("سلامتك أولويتنا.", color = Ink, fontSize = 27.sp, lineHeight = 34.sp, fontWeight = FontWeight.Black)
             Text(
-                if (protected) "هناك مسارات حماية مفعّلة على هاتفك. يمكنك طلب المساعدة فورًا أو مراجعة إعدادات الحماية." else "جهّز وسائل الحماية، واحتفظ بزر الاستغاثة جاهزًا للاستخدام وقت الحاجة.",
-                color = Color(0xFFD8EEE6), fontSize = 12.sp, lineHeight = 20.sp
+                if (protected) "وسائل الحماية التي فعّلتها متاحة الآن. يمكنك الوصول إلى المساعدة بضغطة واحدة."
+                else "اضبط وسائل الحماية واحتفظ بخيار الاستغاثة اليدوي متاحًا عند الحاجة.",
+                color = Color(0xFFB7C9DE), fontSize = 11.sp, lineHeight = 19.sp
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (protected) "الحماية قيد التشغيل" else "ابدأ إعداد الحماية", color = Color(0xFFE5F4ED), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(if (protected) "نظام الحماية" else "حالة النظام", color = Muted, fontSize = 10.sp)
                 Spacer(Modifier.weight(1f))
-                Text(if (protected) "ACTIVE" else "READY", color = Color(0xFFBFE9D7), fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                Text(if (protected) "PROTECTION ON" else "STANDBY", color = Color(0xFF8EDCF5), fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = .8.sp)
             }
             Button(
                 onClick = onSos,
-                modifier = Modifier.fillMaxWidth().height(60.dp),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE45B62), contentColor = White),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+                modifier = Modifier.fillMaxWidth().height(58.dp),
+                shape = RoundedCornerShape(17.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE84961), contentColor = Color.White),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 5.dp)
             ) {
-                Text("طلب المساعدة الآن", fontSize = 16.sp, fontWeight = FontWeight.Black)
-                Spacer(Modifier.width(8.dp))
-                Text("SOS", fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                Text("طلب المساعدة الآن", fontSize = 15.sp, fontWeight = FontWeight.Black)
+                Spacer(Modifier.width(9.dp))
+                Text("SOS", fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
             }
-            Text("استخدم الاستغاثة اليدوية عند الحاجة الفعلية فقط", color = Color(0xFFD2E8DF), fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("لا تضغط إلا عند وجود حالة طوارئ فعلية", color = Color(0xFF8FA8C3), fontSize = 9.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
     }
-}
-
-@Composable
+}@Composable
 private fun SectionHeading(title: String, subtitle: String) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(title, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
@@ -921,11 +1007,17 @@ private fun SectionHeading(title: String, subtitle: String) {
 
 @Composable
 private fun MetricCard(label: String, value: String, active: Boolean, modifier: Modifier = Modifier, symbol: String) {
-    Surface(modifier, color = White, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line)) {
+    Surface(modifier, color = SurfaceDark, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line)) {
         Column(Modifier.padding(vertical = 13.dp, horizontal = 7.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(symbol, color = if (active) Teal else Muted, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Text(value, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             Text(label, color = Muted, fontSize = 9.sp, textAlign = TextAlign.Center)
+            Text(
+                if (active) "● يعمل" else "● متوقف",
+                color = if (active) Color(0xFF35D6A1) else Color(0xFFFFB84D),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
             Box(Modifier.width(25.dp).height(3.dp).clip(CircleShape).background(if (active) Teal else Line))
         }
     }
@@ -933,14 +1025,14 @@ private fun MetricCard(label: String, value: String, active: Boolean, modifier: 
 
 @Composable
 private fun StatusPill(text: String, active: Boolean) {
-    Surface(color = if (active) Mint else Color(0xFFFFF4E2), shape = CircleShape) {
-        Text(text, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp), color = if (active) Teal else Color(0xFF98713A), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    Surface(color = if (active) Mint else SoftAmber, shape = CircleShape) {
+        Text(text, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp), color = if (active) Teal else Color(0xFFFFC36B), fontSize = 10.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
 private fun FeatureSummary(title: String, description: String, active: Boolean, action: String, onClick: () -> Unit) {
-    Surface(color = White, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    Surface(color = SurfaceDark, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(if (active) Mint else Canvas), contentAlignment = Alignment.Center) {
                 Text(if (active) "✓" else "◇", color = if (active) Teal else Blue, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -956,7 +1048,7 @@ private fun FeatureSummary(title: String, description: String, active: Boolean, 
 
 @Composable
 private fun FeatureCard(title: String, description: String, action: String, active: Boolean, onClick: () -> Unit) {
-    Surface(color = White, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
+    Surface(color = SurfaceDark, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
@@ -972,7 +1064,7 @@ private fun FeatureCard(title: String, description: String, action: String, acti
 
 @Composable
 private fun ActionTile(title: String, subtitle: String, trailing: String, onClick: () -> Unit) {
-    Surface(color = White, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    Surface(color = SurfaceDark, shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -985,7 +1077,7 @@ private fun ActionTile(title: String, subtitle: String, trailing: String, onClic
 
 @Composable
 private fun ProfilePanel(name: String, email: String, onClick: () -> Unit) {
-    Surface(color = White, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    Surface(color = SurfaceDark, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Row(Modifier.padding(17.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
             Box(Modifier.size(48.dp).clip(CircleShape).background(Mint), contentAlignment = Alignment.Center) {
                 Text("M", color = Teal, fontSize = 22.sp, fontWeight = FontWeight.Black)
@@ -1003,7 +1095,7 @@ private fun ProfilePanel(name: String, email: String, onClick: () -> Unit) {
 @Composable
 private fun EmergencyHistoryList(items: List<EmergencyEntity>) {
     if (items.isEmpty()) {
-        Surface(color = White, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
+        Surface(color = SurfaceDark, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(25.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("◎", color = Teal, fontSize = 30.sp)
                 Text("لا توجد بلاغات محفوظة بعد", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -1020,7 +1112,7 @@ private fun EmergencyHistoryList(items: List<EmergencyEntity>) {
                 else -> "بلاغ طوارئ"
             }
             val isActive = item.status == "ACTIVE"
-            Surface(color = White, shape = RoundedCornerShape(19.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = SurfaceDark, shape = RoundedCornerShape(19.dp), border = BorderStroke(1.dp, Line), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(kindLabel, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))

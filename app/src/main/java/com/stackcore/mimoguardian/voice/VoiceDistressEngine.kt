@@ -32,6 +32,16 @@ class VoiceDistressEngine(
     private val store = VoiceBiometricStore(appContext)
     private val running = AtomicBoolean(false)
     private val enrollmentVectors = mutableListOf<FloatArray>()
+    // Enrollment consumes the microphone PCM stream directly; it never depends on ASR transcripts.
+    private val enrollmentAudioBuffer = ArrayList<Float>()
+    private var enrollmentVoicedSamples = 0
+    private var enrollmentVoicedFrames = 0
+    private val enrollmentBufferLock = Any()
+    @Volatile private var enrollmentExtractionPending = false
+    private val enrollmentCaptureFinished = AtomicBoolean(false)
+    private val enrollmentFinishStarted = AtomicBoolean(false)
+    @Volatile private var enrollmentRecorder: VoiceEnrollmentRecorder? = null
+    @Volatile private var lastEnrollmentProgressAt = 0L
     private var sharedAudio: SharedAudioTranscriber? = null
     private var speakerSpeechModel: Model? = null
     private var speakerModel: SpeakerModel? = null
@@ -50,15 +60,64 @@ class VoiceDistressEngine(
     ) {
         stop()
         enrollmentMode = enroll
+        enrollmentCaptureFinished.set(false)
+        enrollmentFinishStarted.set(false)
+        enrollmentRecorder = null
         enrollmentVectors.clear()
+        synchronized(enrollmentBufferLock) {
+            enrollmentAudioBuffer.clear()
+            enrollmentVoicedSamples = 0
+            enrollmentVoicedFrames = 0
+            enrollmentExtractionPending = false
+        }
 
         try {
-            speakerSpeechModel = Model(speakerSpeechModelPath)
-            speakerModel = SpeakerModel(speakerModelPath)
             val executor = Executors.newSingleThreadExecutor { runnable ->
                 Thread(runnable, "mimo-speaker-verify").apply { isDaemon = true }
             }
             worker = executor
+            // During enrollment, open the microphone first. Loading the native Vosk
+            // models can take several seconds on mid-range phones, so do it on the
+            // speaker worker while PCM capture is already running.
+            if (!enroll) {
+                speakerSpeechModel = Model(speakerSpeechModelPath)
+                speakerModel = SpeakerModel(speakerModelPath)
+            }
+
+            if (enroll) {
+                running.set(true)
+                onStatus("جارٍ تجهيز مسجل الصوت ونموذج بصمة المتحدث...")
+                executor.execute {
+                    try {
+                        speakerSpeechModel = Model(speakerSpeechModelPath)
+                        speakerModel = SpeakerModel(speakerModelPath)
+                        if (!running.get() || !enrollmentMode) return@execute
+                        val recorder = VoiceEnrollmentRecorder(
+                            appContext,
+                            onLevel = { level, elapsed ->
+                                if (running.get() && enrollmentMode && elapsed - lastEnrollmentProgressAt >= 500L) {
+                                    lastEnrollmentProgressAt = elapsed
+                                    val seconds = (elapsed / 1000L).coerceAtMost(30L)
+                                    val levelPercent = (level * 500f).toInt().coerceIn(0, 100)
+                                    onStatus("تسجيل صوتك جارٍ • ${seconds} ثانية • مستوى الصوت ${levelPercent}٪")
+                                }
+                            },
+                            onMaximumDuration = { finishEnrollmentRecording() }
+                        )
+                        enrollmentRecorder = recorder
+                        recorder.start()
+                        onListeningChanged(true)
+                        onStatus("التسجيل جاهز. تحدث بحرية ثم اضغط إيقاف التسجيل وتحليل البصمة.")
+                    } catch (error: Exception) {
+                        running.set(false)
+                        enrollmentMode = false
+                        onListeningChanged(false)
+                        onStatus("تعذر بدء مسجل الصوت: ${error.message ?: "خطأ غير معروف"}")
+                        releaseSpeakerModels()
+                    }
+                }
+                return
+            }
 
             onStatus(
                 if (enroll) "يتم تحميل نموذج الصوت العربي المحلي..."
@@ -69,6 +128,10 @@ class VoiceDistressEngine(
                 modelRootPath = moonshineModelRootPath,
                 useDistressKeyterms = !enroll,
                 enableAcousticEvents = !enroll,
+                enableSpeechRecognition = !enroll,
+                onAudioFrame = { frame ->
+                    if (enroll && running.get()) collectEnrollmentAudioFrame(frame, executor)
+                },
                 onPartialText = { text ->
                     if (running.get() && text.isNotBlank()) onPartialSpeech(text)
                 },
@@ -95,9 +158,25 @@ class VoiceDistressEngine(
             running.set(true)
             pipeline.start()
             onListeningChanged(true)
+            if (enroll) {
+                executor.execute {
+                    try {
+                        speakerSpeechModel = Model(speakerSpeechModelPath)
+                        speakerModel = SpeakerModel(speakerModelPath)
+                        if (running.get() && enrollmentMode) {
+                            onStatus("الميكروفون جاهز. تحدث الآن؛ يتم تجهيز بصمتك محليًا.")
+                        }
+                    } catch (error: Exception) {
+                        if (running.get() && enrollmentMode) {
+                            onStatus("تعذر تحميل نموذج بصمة الصوت: ${error.message ?: "خطأ غير معروف"}")
+                            stop()
+                        }
+                    }
+                }
+            }
             onStatus(
                 when {
-                    enroll -> "الميكروفون يعمل. قل أربع جمل مختلفة، كل جملة لمدة 4-5 ثوانٍ."
+                    enroll -> "الميكروفون يعمل. نحتاج عينة صوتية واحدة مدتها 4 ثوانٍ."
                     pipeline.acousticAvailable -> "المراقبة تعمل محليًا: فهم الكلام وتحليل الأصوات من ميكروفون واحد."
                     else -> "المراقبة تعمل محليًا عبر فهم الكلام؛ مصنف الأصوات غير متاح حاليًا."
                 }
@@ -118,6 +197,8 @@ class VoiceDistressEngine(
     fun stop() {
         running.set(false)
         onListeningChanged(false)
+        runCatching { enrollmentRecorder?.cancel() }
+        enrollmentRecorder = null
         runCatching { sharedAudio?.stop() }
         sharedAudio = null
         val executor = worker
@@ -128,6 +209,47 @@ class VoiceDistressEngine(
             executor.shutdown()
         } else {
             releaseSpeakerModels()
+        }
+    }
+
+    /**
+     * Called only by the explicit Stop button (or the 30-second safety limit).
+     * The complete WAV is finalized first; Vosk receives the whole finished take.
+     */
+    fun finishEnrollmentRecording() {
+        if (!enrollmentMode || !running.get()) return
+        if (!enrollmentFinishStarted.compareAndSet(false, true)) return
+        val executor = worker ?: return
+        onStatus("تم إيقاف التسجيل • جارٍ حفظ المقطع الصوتي...")
+        onListeningChanged(false)
+        runCatching {
+            executor.execute {
+                var temporaryWav: File? = null
+                try {
+                    val recorder = enrollmentRecorder
+                        ?: error("مسجل الصوت غير جاهز أو انتهى التسجيل بالفعل.")
+                    val (wav, samples) = recorder.finish()
+                    temporaryWav = wav
+                    enrollmentRecorder = null
+                    onStatus("تم حفظ المقطع الكامل • جارٍ تحليل بصمة المتحدث...")
+                    processEnrollmentSample(samples)
+                } catch (error: Exception) {
+                    enrollmentMode = false
+                    running.set(false)
+                    enrollmentRecorder = null
+                    onListeningChanged(false)
+                    onStatus("تعذر تحليل التسجيل الصوتي: ${error.message ?: "خطأ غير معروف"}")
+                    stop()
+                } finally {
+                    runCatching { temporaryWav?.delete() }
+                }
+            }
+        }.onFailure {
+            enrollmentMode = false
+            running.set(false)
+            onListeningChanged(false)
+            onStatus("تعذر بدء تحليل التسجيل: ${it.message ?: "خطأ"}")
+            stop()
         }
     }
 
@@ -144,41 +266,8 @@ class VoiceDistressEngine(
         val audio = line.audioData
         if (audio == null || audio.isEmpty()) return
 
-        if (enrollmentMode) {
-            val vector = extractSpeakerVector(
-                audio,
-                MIN_ENROLLMENT_SPEAKER_FRAMES,
-                MIN_ENROLLMENT_AUDIO_SAMPLES
-            )
-            if (!running.get()) return
-            if (vector == null) {
-                showHint("لم نلتقط عينة صوت كافية للبصمة. قل جملة طبيعية لمدة 4-5 ثوانٍ.")
-                return
-            }
-            synchronized(enrollmentVectors) {
-                if (!running.get() || !enrollmentMode) return
-                if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
-                    enrollmentVectors.add(vector)
-                    onStatus(
-                        "تم تسجيل العينة ${enrollmentVectors.size}/" +
-                            "${VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES}. خذ نفسًا ثم قل جملة جديدة."
-                    )
-                }
-                if (enrollmentVectors.size >= VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
-                    runCatching { store.save(enrollmentVectors.toList()) }
-                        .onSuccess {
-                            enrollmentMode = false
-                            onStatus("اكتمل تسجيل بصمة صاحب الحساب محليًا.")
-                            stop()
-                            onEnrolled()
-                        }
-                        .onFailure {
-                            onStatus("فشل حفظ بصمة الصوت: ${it.message ?: "خطأ"}")
-                        }
-                }
-            }
-            return
-        }
+        // Enrollment is handled from raw PCM frames, not transcript completion events.
+        if (enrollmentMode) return
 
         // Do not run the speaker model over ordinary conversation; only examine a completed
         // utterance after Moonshine has recognized a possible distress phrase.
@@ -210,6 +299,134 @@ class VoiceDistressEngine(
         onOwnerDistress(text, score)
     }
 
+    /**
+     * Collect microphone PCM on the capture callback, but schedule expensive Vosk
+     * inference only once a complete window is available. This avoids queuing hundreds
+     * of tiny frame tasks behind a multi-second native inference call.
+     */
+    private fun collectEnrollmentAudioFrame(frame: FloatArray, executor: ExecutorService) {
+        if (!running.get() || !enrollmentMode || enrollmentCaptureFinished.get() || frame.isEmpty()) return
+
+        // A fixed-duration PCM window is not proof that the user spoke. Ignore
+        // near-silence/noise and require a minimum amount of voiced audio before
+        // scheduling speaker-vector extraction.
+        var sumSquares = 0.0
+        var peak = 0f
+        frame.forEach { value ->
+            sumSquares += value.toDouble() * value.toDouble()
+            peak = maxOf(peak, kotlin.math.abs(value))
+        }
+        val rms = sqrt((sumSquares / frame.size).toFloat())
+        val voiced = rms >= MIN_ENROLLMENT_VOICE_RMS && peak >= MIN_ENROLLMENT_VOICE_PEAK
+
+        var sample: FloatArray? = null
+        var progress: Int? = null
+        var rejectedSilentWindow = false
+        synchronized(enrollmentBufferLock) {
+            // Do not accumulate stale PCM while native speaker extraction is running.
+            if (enrollmentExtractionPending) return
+
+            enrollmentAudioBuffer.ensureCapacity(enrollmentAudioBuffer.size + frame.size)
+            frame.forEach { enrollmentAudioBuffer.add(it) }
+            if (voiced) {
+                enrollmentVoicedSamples += frame.size
+                enrollmentVoicedFrames++
+            }
+
+            if (enrollmentAudioBuffer.size >= MIN_ENROLLMENT_AUDIO_SAMPLES) {
+                // This is one bounded recording, not an endless sequence of samples.
+                // Stop after the first four-second take and process it off the capture thread.
+                enrollmentCaptureFinished.set(true)
+                if (enrollmentVoicedSamples >= MIN_ENROLLMENT_VOICED_SAMPLES &&
+                    enrollmentVoicedFrames >= MIN_ENROLLMENT_VOICED_FRAMES
+                ) {
+                    sample = FloatArray(MIN_ENROLLMENT_AUDIO_SAMPLES) { enrollmentAudioBuffer[it] }
+                    enrollmentExtractionPending = true
+                } else {
+                    rejectedSilentWindow = true
+                }
+            } else {
+                progress = (enrollmentAudioBuffer.size * 100f / MIN_ENROLLMENT_AUDIO_SAMPLES)
+                    .toInt().coerceIn(0, 99)
+            }
+        }
+
+        if (rejectedSilentWindow) {
+            onStatus("لم تكن الأربع ثواني واضحة بما يكفي. انتهى التسجيل؛ اضغط إعادة المحاولة وسجّل مرة واحدة بصوتك الطبيعي.")
+            runCatching { executor.execute {
+                runCatching { sharedAudio?.stop() }
+                onListeningChanged(false)
+                stop()
+            } }
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if (progress != null && now - lastEnrollmentProgressAt >= 250L) {
+            lastEnrollmentProgressAt = now
+            onStatus("الميكروفون يلتقط صوتك — تجميع العينة $progress٪. استمر في الكلام بشكل طبيعي.")
+        }
+        val readySample = sample ?: return
+        onStatus("تم التقاط كلام كافٍ — جارٍ تحليل بصمة صوتك.")
+        try {
+            executor.execute {
+                try {
+                    // Close microphone capture before expensive speaker-model inference.
+                    runCatching { sharedAudio?.stop() }
+                    onListeningChanged(false)
+                    onStatus("انتهى التسجيل. جارٍ تحليل بصمتك في الخلفية…")
+                    processEnrollmentSample(readySample)
+                } finally {
+                    synchronized(enrollmentBufferLock) {
+                        enrollmentExtractionPending = false
+                        enrollmentAudioBuffer.clear()
+                        enrollmentVoicedSamples = 0
+                        enrollmentVoicedFrames = 0
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            synchronized(enrollmentBufferLock) {
+                enrollmentExtractionPending = false
+                enrollmentAudioBuffer.clear()
+                enrollmentVoicedSamples = 0
+                enrollmentVoicedFrames = 0
+            }
+            onStatus("تعذر بدء تحليل عينة الصوت: ${error.message ?: "خطأ"}")
+        }
+    }
+
+    private fun processEnrollmentSample(sample: FloatArray) {
+        if (!running.get() || !enrollmentMode) return
+        val vector = extractSpeakerVector(
+            sample,
+            MIN_ENROLLMENT_SPEAKER_FRAMES,
+            MIN_ENROLLMENT_AUDIO_SAMPLES
+        )
+        if (!running.get() || !enrollmentMode) return
+
+        if (vector == null) {
+            enrollmentMode = false
+            stop()
+            onStatus("تعذر استخراج بصمة موثوقة من التسجيل. انتهى التسجيل ولن يُعاد تلقائيًا؛ اضغط إعادة المحاولة.")
+            return
+        }
+
+        if (enrollmentVectors.isEmpty()) enrollmentVectors.add(vector)
+        if (enrollmentVectors.size >= VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
+            runCatching { store.save(enrollmentVectors.toList()) }
+                .onSuccess {
+                    enrollmentMode = false
+                    onStatus("اكتمل تسجيل بصمة صاحب الحساب محليًا.")
+                    stop()
+                    onEnrolled()
+                }
+                .onFailure {
+                    onStatus("فشل حفظ بصمة الصوت: ${it.message ?: "خطأ"}")
+                }
+        }
+    }
+
     private fun extractSpeakerVector(
         audio: FloatArray,
         minimumFrames: Int,
@@ -218,24 +435,40 @@ class VoiceDistressEngine(
         if (audio.size < minimumAudioSamples) return null
         val speechModel = speakerSpeechModel ?: return null
         val speaker = speakerModel ?: return null
-        val recognizer = runCatching { Recognizer(speechModel, SAMPLE_RATE, speaker) }.getOrNull() ?: return null
+        val recognizer = runCatching { Recognizer(speechModel, SAMPLE_RATE, speaker) }.getOrNull() ?: run {
+            showHint("تعذر إنشاء مستخرج بصمة المتحدث؛ تحقق من ملفات نموذج Vosk.")
+            return null
+        }
         return try {
+            // Vosk may expose the speaker vector on a completed segment or only when
+            // the stream is finalized. Inspect both outputs instead of assuming the
+            // final JSON is the only place where the embedding exists.
             recognizer.acceptWaveForm(audio, audio.size)
-            val finalJson = recognizer.getFinalResult()
-            val result = JSONObject(finalJson)
-            val frameCount = result.optInt("spk_frames", 0)
-            if (frameCount < minimumFrames) return null
-            val values = result.optJSONArray("spk") ?: return null
-            if (values.length() < MIN_VECTOR_SIZE) return null
-            val vector = FloatArray(values.length()) {
-                values.optDouble(it, Double.NaN).toFloat()
+            val segmentJson = runCatching { recognizer.getResult() }.getOrNull()
+            val finalJson = runCatching { recognizer.getFinalResult() }.getOrNull()
+            val candidates = listOfNotNull(segmentJson, finalJson).mapNotNull { json ->
+                runCatching {
+                    val result = JSONObject(json)
+                    val values = result.optJSONArray("spk") ?: return@runCatching null
+                    val frameCount = result.optInt("spk_frames", -1)
+                    if (values.length() < MIN_VECTOR_SIZE) return@runCatching null
+                    // Some Vosk builds omit spk_frames while still returning a valid vector.
+                    if (frameCount >= 0 && frameCount < minimumFrames) return@runCatching null
+                    val vector = FloatArray(values.length()) {
+                        values.optDouble(it, Double.NaN).toFloat()
+                    }
+                    if (vector.any { !it.isFinite() }) return@runCatching null
+                    val energy = vector.sumOf { (it * it).toDouble() }
+                    if (!energy.isFinite() || energy < MIN_VECTOR_ENERGY) return@runCatching null
+                    vector
+                }.getOrNull()
             }
-            if (vector.any { !it.isFinite() }) return null
-            val energy = vector.sumOf { (it * it).toDouble() }
-            if (!energy.isFinite() || energy < MIN_VECTOR_ENERGY) return null
-            vector
+            candidates.firstOrNull() ?: run {
+                showHint("محرك Vosk لم يُرجع متجه متحدث صالحًا. تحقق من توافق نموذج اللغة مع نموذج المتحدث، ثم أعد التسجيل.")
+                null
+            }
         } catch (error: Exception) {
-            showHint("تعذر استخراج بصمة الصوت من المقطع: ${error.message ?: "خطأ"}")
+            showHint("فشل محرك بصمة المتحدث: ${error.javaClass.simpleName}: ${error.message ?: "خطأ غير معروف"}")
             null
         } finally {
             runCatching { recognizer.close() }
@@ -268,11 +501,16 @@ class VoiceDistressEngine(
     companion object {
         private const val SAMPLE_RATE = 16_000f
         private const val MIN_DISTRESS_AUDIO_SAMPLES = 8_000
-        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 64_000
+        // Capture a longer clean window: 6 seconds total, requiring at least 2 seconds of voiced audio.
+        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 48_000
+        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 16_000
+        private const val MIN_ENROLLMENT_VOICED_FRAMES = 4
+        private const val MIN_ENROLLMENT_VOICE_RMS = 0.010f
+        private const val MIN_ENROLLMENT_VOICE_PEAK = 0.025f
         private const val MIN_VECTOR_SIZE = 64
         private const val MIN_VECTOR_ENERGY = 1e-10
         private const val MIN_DISTRESS_SPEAKER_FRAMES = 50
-        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 350
+        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 60
         // This cosine threshold is provisional and must be calibrated on this app's field data.
         private const val OWNER_MATCH_THRESHOLD = 0.55f
         private const val ALERT_COOLDOWN_MS = 180_000L

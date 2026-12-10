@@ -16,15 +16,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
 /**
- * Owns the only microphone session and fans the same PCM frames out to Moonshine
- * (speech) and YAMNet (acoustic events). Native resources are only released after
- * the capture thread has exited, because Moonshine.addAudio() is synchronous.
+ * Owns the only microphone session and optionally fans PCM frames out to Moonshine
+ * (speech) and YAMNet (acoustic events). Enrollment disables speech recognition because
+ * speaker-vector extraction uses raw PCM and does not need Moonshine.
  */
 internal class SharedAudioTranscriber(
     context: Context,
     private val modelRootPath: String,
     private val useDistressKeyterms: Boolean,
     private val enableAcousticEvents: Boolean,
+    private val enableSpeechRecognition: Boolean = true,
+    private val onAudioFrame: (FloatArray) -> Unit = {},
     private val onPartialText: (String) -> Unit,
     private val onCompletedLine: (ai.moonshine.voice.TranscriptLine) -> Unit,
     private val onAcousticEvidence: (String, Float) -> Unit,
@@ -53,24 +55,28 @@ internal class SharedAudioTranscriber(
     fun start() {
         check(running.compareAndSet(false, true)) { "Shared audio pipeline is already running." }
         try {
-            onStatus("تحميل محرك فهم الكلام العربي...")
-            val speechModelDirectory = File(modelRootPath, "stt-ar-2")
-                .takeIf { it.isDirectory } ?: File(modelRootPath)
-            val speech = Transcriber()
-            speech.loadFromFiles(speechModelDirectory.absolutePath, JNI.MOONSHINE_MODEL_ARCH_TINY_STREAMING)
-            if (useDistressKeyterms) speech.setKeyterms(DISTRESS_KEYTERMS)
-            speech.addListener { event ->
-                if (!running.get()) return@addListener
-                when (event) {
-                    is TranscriptEvent.LineTextChanged -> {
-                        event.line.text?.takeIf { it.isNotBlank() }?.let(onPartialText)
+            if (enableSpeechRecognition) {
+                onStatus("تحميل محرك فهم الكلام العربي...")
+                val speechModelDirectory = File(modelRootPath, "stt-ar-2")
+                    .takeIf { it.isDirectory } ?: File(modelRootPath)
+                val speech = Transcriber()
+                speech.loadFromFiles(speechModelDirectory.absolutePath, JNI.MOONSHINE_MODEL_ARCH_TINY_STREAMING)
+                if (useDistressKeyterms) speech.setKeyterms(DISTRESS_KEYTERMS)
+                speech.addListener { event ->
+                    if (!running.get()) return@addListener
+                    when (event) {
+                        is TranscriptEvent.LineTextChanged -> {
+                            event.line.text?.takeIf { it.isNotBlank() }?.let(onPartialText)
+                        }
+                        is TranscriptEvent.LineCompleted -> onCompletedLine(event.line)
+                        is TranscriptEvent.Error -> onError(event.cause)
                     }
-                    is TranscriptEvent.LineCompleted -> onCompletedLine(event.line)
-                    is TranscriptEvent.Error -> onError(event.cause)
                 }
+                transcriber = speech
+                speech.start()
+            } else {
+                onStatus("تهيئة الميكروفون لتسجيل بصمة الصوت مباشرة...")
             }
-            transcriber = speech
-            speech.start()
 
             if (enableAcousticEvents) {
                 runCatching {
@@ -148,6 +154,8 @@ internal class SharedAudioTranscriber(
                 val pcm16k = resampler?.process(source) ?: source
                 if (pcm16k.isEmpty()) continue
 
+                // Enrollment can consume the same local PCM stream without waiting for ASR.
+                onAudioFrame(pcm16k)
                 // Both models receive the same captured samples; no second AudioRecord is opened.
                 transcriber?.addAudio(pcm16k, TARGET_RATE)
                 feedYamnet(pcm16k)

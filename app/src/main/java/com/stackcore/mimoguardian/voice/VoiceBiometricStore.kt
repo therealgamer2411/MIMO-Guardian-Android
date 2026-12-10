@@ -71,7 +71,7 @@ class VoiceBiometricStore(context: Context) {
         return x.indices.sumOf { (x[it] * y[it]).toDouble() }.toFloat()
     }
     companion object {
-        const val MIN_ENROLLMENT_UTTERANCES = 4
+        const val MIN_ENROLLMENT_UTTERANCES = 1
         private const val KEY_PROFILE = "encrypted_owner_xvector_v1"
         private const val KEY_ALIAS = "mimo_guardian_voice_aes_v1"
     }
