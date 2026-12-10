@@ -979,6 +979,12 @@ private fun MetricCard(label: String, value: String, active: Boolean, modifier: 
             Text(symbol, color = if (active) Teal else Muted, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Text(value, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             Text(label, color = Muted, fontSize = 9.sp, textAlign = TextAlign.Center)
+            Text(
+                if (active) "● يعمل" else "● متوقف",
+                color = if (active) Color(0xFF35D6A1) else Color(0xFFFFB84D),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
             Box(Modifier.width(25.dp).height(3.dp).clip(CircleShape).background(if (active) Teal else Line))
         }
     }
@@ -986,8 +992,8 @@ private fun MetricCard(label: String, value: String, active: Boolean, modifier: 
 
 @Composable
 private fun StatusPill(text: String, active: Boolean) {
-    Surface(color = if (active) Mint else Color(0xFFFFF4E2), shape = CircleShape) {
-        Text(text, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp), color = if (active) Teal else Color(0xFF98713A), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    Surface(color = if (active) Mint else SoftAmber, shape = CircleShape) {
+        Text(text, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp), color = if (active) Teal else Color(0xFFFFC36B), fontSize = 10.sp, fontWeight = FontWeight.Bold)
     }
 }
 
