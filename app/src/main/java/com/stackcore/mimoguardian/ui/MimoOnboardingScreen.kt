@@ -62,7 +62,7 @@ fun MimoOnboardingScreen(
                 Text(".m", color = Glow, fontSize = 40.sp, fontWeight = FontWeight.Black)
             }
             Spacer(Modifier.height(9.dp))
-            Text(".mimo", color = WhiteText, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp)
+            Text("MIMO", color = WhiteText, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp)
             Text("PERSONAL SAFETY • CONNECTED", color = Glow, fontSize = 9.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(27.dp))
             AnimatedContent(stage, label = "setup") { s ->
@@ -70,7 +70,7 @@ fun MimoOnboardingScreen(
                     -1 -> Panel("حمايتك تبدأ من هنا", "تهيئة بيئة الأمان الشخصية…") {
                         CircularProgressIndicator(color = Glow, modifier = Modifier.size(26.dp), strokeWidth = 2.dp)
                     }
-                    0 -> Panel("أهلًا بك في .mimo", "لنجهّز ملفك الشخصي لاستخدامه في بلاغات الاستغاثة.") {
+                    0 -> Panel("أهلًا بك في MIMO Guardian", "لنجهّز ملفك الشخصي لاستخدامه في بلاغات الاستغاثة.") {
                         Field(name, { name = it; error = "" }, "الاسم الكامل")
                         Field(email, { email = it; error = "" }, "البريد الإلكتروني")
                         if (error.isNotBlank()) Text(error, color = Color(0xFFFF8B91), fontSize = 11.sp)
@@ -104,8 +104,8 @@ fun MimoOnboardingScreen(
                     }
                     else -> Panel("أنت جاهز", "تم تجهيز ملفك الشخصي. يمكنك الآن الدخول إلى لوحة الحماية.") {
                         Text("✓", color = Good, fontSize = 48.sp, fontWeight = FontWeight.Black)
-                        Text("إعداد .mimo اكتمل", color = WhiteText, fontWeight = FontWeight.Bold)
-                        ActionButton("الدخول إلى .mimo", onFinish)
+                        Text("إعداد MIMO Guardian اكتمل", color = WhiteText, fontWeight = FontWeight.Bold)
+                        ActionButton("الدخول إلى MIMO Guardian", onFinish)
                     }
                 }
             }
