@@ -151,20 +151,21 @@ private fun GuardianApplicationUi() {
         val repository = (context.applicationContext as GuardianApplication).emergencyRepository
         val localOriginId = com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator(com.stackcore.mimoguardian.security.GuardianCrypto()).localOriginId()
         while (true) {
-            recentHistory = runCatching { repository.recentHistory(30) }.getOrDefault(recentHistory)
+            val history = runCatching { repository.recentHistory(30) }.getOrDefault(recentHistory)
+            recentHistory = history
             val activePackets = runCatching {
                 repository.activeForOrigin(localOriginId, System.currentTimeMillis())
             }.getOrDefault(emptyList())
             val newestActivePacket = activePackets.maxByOrNull { it.createdAtEpochMs }
-            activeSosId = newestActivePacket?.sosId
+            val newestLocalHistory = history
+                .filter { it.originId == localOriginId }
+                .maxByOrNull { it.createdAtEpochMs }
+            activeSosId = newestActivePacket?.sosId ?: newestLocalHistory?.sosId
             hasActiveLocalIncident = activePackets.isNotEmpty()
             if (newestActivePacket != null) {
                 val medicalPrefs = context.getSharedPreferences("mimo_medical_assistant", android.content.Context.MODE_PRIVATE)
                 val alreadyPrompted = medicalPrefs.getString("last_prompted_sos_id", null)
-                if (alreadyPrompted != newestActivePacket.sosId) {
-                    medicalPrefs.edit().putString("last_prompted_sos_id", newestActivePacket.sosId).apply()
-                    showMedic = true
-                }
+                if (alreadyPrompted != newestActivePacket.sosId) showMedic = true
             }
             bluetoothEnabled = adapterEnabled()
             setupPermissionsGranted = GuardianPermissionPolicy.missing(

@@ -43,6 +43,8 @@ fun FirstAidAssistantDialog(
     var input by remember { mutableStateOf("") }
     var reportMode by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var storageError by remember { mutableStateOf("") }
+    var lastSpokenEntryAt by remember { mutableLongStateOf(0L) }
 
     DisposableEffect(context) {
         lateinit var engineTts: TextToSpeech
@@ -62,16 +64,43 @@ fun FirstAidAssistantDialog(
         }
     }
 
-    LaunchedEffect(Unit) {
-        val session = withContext(Dispatchers.IO) { store.start(sosId) }
-        sessionId = session.id
-        val first = dialogue.start()
-        val saved = withContext(Dispatchers.IO) {
-            store.append(session.id, "ASSISTANT", first.text, "SESSION_OPENED")
+    LaunchedEffect(sosId) {
+        try {
+            val previous = if (sosId.isNullOrBlank()) null else withContext(Dispatchers.IO) {
+                store.latestForSos(sosId)
+            }
+            if (previous != null) {
+                sessionId = previous.id
+                entries = previous.entries
+                prompt = null
+                reportMode = true
+            } else {
+                val session = withContext(Dispatchers.IO) { store.start(sosId) }
+                sessionId = session.id
+                val first = dialogue.start()
+                val saved = withContext(Dispatchers.IO) {
+                    store.append(session.id, "ASSISTANT", first.text, "SESSION_OPENED")
+                }
+                entries = listOf(saved)
+                prompt = first
+            }
+            if (!sosId.isNullOrBlank()) {
+                context.getSharedPreferences("mimo_medical_assistant", android.content.Context.MODE_PRIVATE)
+                    .edit().putString("last_prompted_sos_id", sosId).apply()
+            }
+        } catch (error: Exception) {
+            storageError = error.localizedMessage ?: "تعذر فتح السجل الطبي المحلي"
         }
-        entries = listOf(saved)
-        prompt = first
-        if (ttsReady) tts?.speak(first.text, TextToSpeech.QUEUE_FLUSH, null, "mimo-medical-start")
+    }
+
+    LaunchedEffect(ttsReady, entries.lastOrNull()?.timestampEpochMs, reportMode) {
+        val latest = entries.lastOrNull()
+        if (ttsReady && !reportMode && latest?.speaker == "ASSISTANT" &&
+            latest.timestampEpochMs > lastSpokenEntryAt
+        ) {
+            tts?.speak(latest.text, TextToSpeech.QUEUE_FLUSH, null, "mimo-medical-${latest.timestampEpochMs}")
+            lastSpokenEntryAt = latest.timestampEpochMs
+        }
     }
 
     fun closeSession() {
@@ -81,9 +110,14 @@ fun FirstAidAssistantDialog(
         } else {
             scope.launch {
                 saving = true
-                withContext(Dispatchers.IO) { store.finish(id) }
-                saving = false
-                onDismiss()
+                try {
+                    withContext(Dispatchers.IO) { store.finish(id) }
+                    onDismiss()
+                } catch (error: Exception) {
+                    storageError = error.localizedMessage ?: "تعذر إنهاء السجل المحلي"
+                } finally {
+                    saving = false
+                }
             }
         }
     }
@@ -95,28 +129,28 @@ fun FirstAidAssistantDialog(
         input = ""
         scope.launch {
             saving = true
-            val userEntry = withContext(Dispatchers.IO) {
-                store.append(id, "PATIENT", clean, "PATIENT_RESPONSE")
+            storageError = ""
+            try {
+                val userEntry = withContext(Dispatchers.IO) {
+                    store.append(id, "PATIENT", clean, "PATIENT_RESPONSE")
+                }
+                entries = entries + userEntry
+                val next = dialogue.answer(clean)
+                val assistantEntry = withContext(Dispatchers.IO) {
+                    store.append(
+                        id,
+                        "ASSISTANT",
+                        next.text,
+                        if (next.urgent) "URGENT_GUIDANCE" else "GUIDANCE"
+                    )
+                }
+                entries = entries + assistantEntry
+                prompt = next
+            } catch (error: Exception) {
+                storageError = error.localizedMessage ?: "تعذر حفظ الإجابة في سجل الطوارئ"
+            } finally {
+                saving = false
             }
-            entries = entries + userEntry
-            val next = dialogue.answer(clean)
-            val assistantEntry = withContext(Dispatchers.IO) {
-                store.append(
-                    id,
-                    "ASSISTANT",
-                    next.text,
-                    if (next.urgent) "URGENT_GUIDANCE" else "GUIDANCE"
-                )
-            }
-            entries = entries + assistantEntry
-            prompt = next
-            saving = false
-            if (ttsReady) tts?.speak(
-                next.text,
-                TextToSpeech.QUEUE_FLUSH,
-                null,
-                "mimo-medical-" + entries.size
-            )
         }
     }
 
@@ -155,6 +189,12 @@ fun FirstAidAssistantDialog(
                     TextButton(onClick = { closeSession() }, enabled = !saving) { Text("إنهاء") }
                 }
 
+                if (storageError.isNotBlank()) {
+                    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
+                        Text(storageError, modifier = Modifier.fillMaxWidth().padding(10.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = RoundedCornerShape(16.dp)
@@ -169,7 +209,7 @@ fun FirstAidAssistantDialog(
                 if (reportMode) {
                     Column(Modifier.weight(1f).fillMaxWidth()) {
                         Text(
-                            "السجل الطبي المحلي",
+                            if (entries.isEmpty()) "لا توجد رسائل محفوظة بعد" else "السجل الطبي المحلي",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )

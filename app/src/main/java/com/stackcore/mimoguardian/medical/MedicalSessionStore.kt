@@ -112,6 +112,17 @@ class MedicalSessionStore(context: Context) {
     }
 
     @Synchronized
+    fun latestForSos(sosId: String): MedicalSessionSnapshot? {
+        if (sosId.isBlank() || !root.isDirectory) return null
+        return root.listFiles { file -> file.isFile && file.extension == "mmed" }
+            .orEmpty()
+            .sortedByDescending { it.lastModified() }
+            .asSequence()
+            .mapNotNull { file -> runCatching { read(file.nameWithoutExtension) }.getOrNull() }
+            .firstOrNull { it.linkedSosId == sosId }
+    }
+
+    @Synchronized
     fun recentSessions(limit: Int = 20): List<MedicalSessionSnapshot> {
         if (!root.isDirectory) return emptyList()
         return root.listFiles { file -> file.isFile && file.extension == "mmed" }
