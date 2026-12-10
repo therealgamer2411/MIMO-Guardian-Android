@@ -89,9 +89,9 @@ fun MimoOnboardingScreen(
                         TextButton(onClick = { stage = 2 }) { Text("المتابعة دون بعض الصلاحيات", color = MutedText) }
                         Text("سيطلب Android موافقتك قبل منح الصلاحيات أو تشغيل البلوتوث. يمكنك المتابعة، لكن ميزات الاتصال أو تحديد الموقع قد لا تعمل.", color = MutedText, fontSize = 10.sp, textAlign = TextAlign.Center)
                     }
-                    2 -> Panel("تسجيل بصمة صوتك", "نحتاج أربع عينات صوتية قصيرة لصوت صاحب الحساب فقط. تحدث قليلًا في كل مرة؛ لا تحتاج إلى قول جمل طويلة.") {
+                    2 -> Panel("تسجيل بصمة صوتك", "نحتاج عينة صوتية واحدة مدتها 4 ثوانٍ لصوت صاحب الحساب فقط. تحدث بصوتك الطبيعي حتى يكتمل التسجيل.") {
                         Text("♫", color = Glow, fontSize = 48.sp)
-                        Text(if (started) "تحدث قليلًا بصوتك الطبيعي — نجمع العينات القصيرة" else "اضغط بدء التسجيل وقل كلمات قليلة بصوتك الطبيعي. سنلتقط أربع عينات قصيرة ونخبرك عند قبول كل واحدة.", color = WhiteText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(if (started) "تحدث بصوتك الطبيعي لمدة 4 ثوانٍ" else "اضغط بدء التسجيل وتحدث بصوتك الطبيعي لمدة 4 ثوانٍ فقط.", color = WhiteText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Text(voiceStatus.ifBlank { "سيتم حفظ قالب البصمة مشفرًا على هذا الهاتف." }, color = Glow, fontSize = 11.sp, textAlign = TextAlign.Center)
                         if (voiceListening) {
                             Surface(
@@ -124,12 +124,9 @@ fun MimoOnboardingScreen(
                             } else {
                                 LinearProgressIndicator(
                                     progress = {
-                                        val accepted = Regex("(\\d)/4").find(voiceStatus)
-                                            ?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
-                                        val capture = Regex("تجميع العينة (\\d{1,3})٪").find(voiceStatus)
-                                            ?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
-                                        ((accepted + capture.coerceIn(0f, 100f) / 100f) / 4f)
-                                            .coerceIn(0f, 1f)
+                                        (Regex("تجميع العينة (\\d{1,3})٪").find(voiceStatus)
+                                            ?.groupValues?.get(1)?.toFloatOrNull() ?: 0f)
+                                            .coerceIn(0f, 100f) / 100f
                                     },
                                     modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
                                     color = Glow,
