@@ -114,10 +114,22 @@ fun MimoOnboardingScreen(
                         } else if (started && !voiceEnrolled) {
                             Text("بانتظار بدء التقاط الصوت… تأكد من السماح باستخدام الميكروفون.", color = Warn, fontSize = 10.sp, textAlign = TextAlign.Center)
                         }
-                        if (started) LinearProgressIndicator(
-                            progress = { ((Regex("(\\d)/4").find(voiceStatus)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f) / 4f).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape), color = Glow, trackColor = Color(0xFFDCE8E2)
-                        )
+                        if (started) {
+                            if (voiceStatus.contains("جارٍ تحليل")) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                                    color = Glow,
+                                    trackColor = Color(0xFFDCE8E2)
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    progress = { ((Regex("(\\d)/4").find(voiceStatus)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f) / 4f).coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                                    color = Glow,
+                                    trackColor = Color(0xFFDCE8E2)
+                                )
+                            }
+                        }
                         val canRetry = listOf(
                             "تعذر", "فشل", "تعطلت", "لم يتم منح",
                             "توقفت المراقبة الصوتية", "خطأ", "لم يتمكن"
