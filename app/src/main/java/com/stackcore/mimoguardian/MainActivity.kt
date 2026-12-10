@@ -667,7 +667,7 @@ private fun DashboardFeatureScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("رجوع", color = Teal, fontWeight = FontWeight.Bold) }
             Spacer(Modifier.weight(1f))
-            Text(".mimo", color = Teal, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+            Text("MIMO", color = Teal, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
         }
         Surface(
             color = White,
@@ -696,6 +696,29 @@ private fun DashboardFeatureScreen(
                             if (voiceEnrolled) "حالة البصمة: مسجلة على هذا الهاتف." else "لم تُسجل بصمة صوت صاحب الحساب بعد.",
                             color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                         )
+                        if (voiceListening) {
+                            Surface(
+                                color = Color(0xFFE8F6EE),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        Modifier.size(11.dp).clip(CircleShape).background(Color(0xFF16A36A))
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("الميكروفون يستمع الآن", color = Color(0xFF146B49), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text("تحليل الكلام محليًا على الهاتف", color = Color(0xFF4F7865), fontSize = 10.sp)
+                                    }
+                                }
+                            }
+                        } else if (voiceEnabled) {
+                            Text("المراقبة مفعّلة لكن الميكروفون ليس في حالة استماع. راجع حالة الخدمة أدناه.", color = Danger, fontSize = 11.sp, lineHeight = 17.sp)
+                        }
                         if (voicePartial.isNotBlank()) {
                             Surface(color = Mint, shape = RoundedCornerShape(13.dp), modifier = Modifier.fillMaxWidth()) {
                                 Text("آخر نص التقطه الميكروفون: $voicePartial", color = Teal, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
@@ -860,7 +883,7 @@ private fun QuickStartStep(number: String, title: String, description: String) {
 private fun HeaderBlock(subtitle: String) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(".mimo", color = Teal, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 3.sp)
+            Text("MIMO", color = Teal, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 3.sp)
             Text("GUARDIAN", color = Navy, fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
             Text(subtitle, color = Muted, fontSize = 11.sp)
         }
