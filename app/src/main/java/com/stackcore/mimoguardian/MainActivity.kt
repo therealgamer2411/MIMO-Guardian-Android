@@ -39,6 +39,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.stackcore.mimoguardian.mesh.GuardianMeshService
+import com.stackcore.mimoguardian.voice.TransientVoiceTranscript
 import com.stackcore.mimoguardian.platform.GuardianPermissionPolicy
 import com.stackcore.mimoguardian.ui.TrustedContactsDialog
 import com.stackcore.mimoguardian.ui.FirstAidAssistantDialog
@@ -181,8 +182,9 @@ private fun GuardianApplicationUi() {
             fallEnabled = runtime.getBoolean(GuardianMeshService.KEY_FALL_ENABLED, false)
             voiceEnabled = runtime.getBoolean(GuardianMeshService.KEY_VOICE_ENABLED, false)
             voiceListening = runtime.getBoolean(GuardianMeshService.KEY_VOICE_LISTENING, false)
-            voicePartial = runtime.getString(GuardianMeshService.KEY_VOICE_PARTIAL, "") ?: ""
-            voiceLastActivityAt = runtime.getLong(GuardianMeshService.KEY_VOICE_LAST_ACTIVITY, 0L)
+            val voiceTranscript = TransientVoiceTranscript.snapshot()
+            voicePartial = voiceTranscript.text
+            voiceLastActivityAt = voiceTranscript.updatedAtEpochMs
             fallPending = runtime.getBoolean(GuardianMeshService.KEY_FALL_PENDING, false)
             val fallStartedAt = runtime.getLong(GuardianMeshService.KEY_FALL_STARTED_AT, 0L)
             fallSecondsRemaining = if (fallPending && fallStartedAt > 0L) {
