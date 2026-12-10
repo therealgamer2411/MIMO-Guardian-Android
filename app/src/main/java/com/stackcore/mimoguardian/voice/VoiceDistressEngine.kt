@@ -39,6 +39,8 @@ class VoiceDistressEngine(
     private val enrollmentBufferLock = Any()
     @Volatile private var enrollmentExtractionPending = false
     private val enrollmentCaptureFinished = AtomicBoolean(false)
+    private val enrollmentFinishStarted = AtomicBoolean(false)
+    @Volatile private var enrollmentRecorder: VoiceEnrollmentRecorder? = null
     @Volatile private var lastEnrollmentProgressAt = 0L
     private var sharedAudio: SharedAudioTranscriber? = null
     private var speakerSpeechModel: Model? = null
@@ -59,6 +61,8 @@ class VoiceDistressEngine(
         stop()
         enrollmentMode = enroll
         enrollmentCaptureFinished.set(false)
+        enrollmentFinishStarted.set(false)
+        enrollmentRecorder = null
         enrollmentVectors.clear()
         synchronized(enrollmentBufferLock) {
             enrollmentAudioBuffer.clear()
@@ -78,6 +82,41 @@ class VoiceDistressEngine(
             if (!enroll) {
                 speakerSpeechModel = Model(speakerSpeechModelPath)
                 speakerModel = SpeakerModel(speakerModelPath)
+            }
+
+            if (enroll) {
+                running.set(true)
+                onStatus("جارٍ تجهيز مسجل الصوت ونموذج بصمة المتحدث...")
+                executor.execute {
+                    try {
+                        speakerSpeechModel = Model(speakerSpeechModelPath)
+                        speakerModel = SpeakerModel(speakerModelPath)
+                        if (!running.get() || !enrollmentMode) return@execute
+                        val recorder = VoiceEnrollmentRecorder(
+                            appContext,
+                            onLevel = { level, elapsed ->
+                                if (running.get() && enrollmentMode && elapsed - lastEnrollmentProgressAt >= 500L) {
+                                    lastEnrollmentProgressAt = elapsed
+                                    val seconds = (elapsed / 1000L).coerceAtMost(30L)
+                                    val levelPercent = (level * 500f).toInt().coerceIn(0, 100)
+                                    onStatus("تسجيل صوتك جارٍ • ${seconds} ثانية • مستوى الصوت ${levelPercent}٪")
+                                }
+                            },
+                            onMaximumDuration = { finishEnrollmentRecording() }
+                        )
+                        enrollmentRecorder = recorder
+                        recorder.start()
+                        onListeningChanged(true)
+                        onStatus("التسجيل جاهز. تحدث بحرية ثم اضغط إيقاف التسجيل وتحليل البصمة.")
+                    } catch (error: Exception) {
+                        running.set(false)
+                        enrollmentMode = false
+                        onListeningChanged(false)
+                        onStatus("تعذر بدء مسجل الصوت: ${error.message ?: "خطأ غير معروف"}")
+                        releaseSpeakerModels()
+                    }
+                }
+                return
             }
 
             onStatus(
@@ -158,6 +197,8 @@ class VoiceDistressEngine(
     fun stop() {
         running.set(false)
         onListeningChanged(false)
+        runCatching { enrollmentRecorder?.cancel() }
+        enrollmentRecorder = null
         runCatching { sharedAudio?.stop() }
         sharedAudio = null
         val executor = worker
@@ -168,6 +209,47 @@ class VoiceDistressEngine(
             executor.shutdown()
         } else {
             releaseSpeakerModels()
+        }
+    }
+
+    /**
+     * Called only by the explicit Stop button (or the 30-second safety limit).
+     * The complete WAV is finalized first; Vosk receives the whole finished take.
+     */
+    fun finishEnrollmentRecording() {
+        if (!enrollmentMode || !running.get()) return
+        if (!enrollmentFinishStarted.compareAndSet(false, true)) return
+        val executor = worker ?: return
+        onStatus("تم إيقاف التسجيل • جارٍ حفظ المقطع الصوتي...")
+        onListeningChanged(false)
+        runCatching {
+            executor.execute {
+                var temporaryWav: File? = null
+                try {
+                    val recorder = enrollmentRecorder
+                        ?: error("مسجل الصوت غير جاهز أو انتهى التسجيل بالفعل.")
+                    val (wav, samples) = recorder.finish()
+                    temporaryWav = wav
+                    enrollmentRecorder = null
+                    onStatus("تم حفظ المقطع الكامل • جارٍ تحليل بصمة المتحدث...")
+                    processEnrollmentSample(samples)
+                } catch (error: Exception) {
+                    enrollmentMode = false
+                    running.set(false)
+                    enrollmentRecorder = null
+                    onListeningChanged(false)
+                    onStatus("تعذر تحليل التسجيل الصوتي: ${error.message ?: "خطأ غير معروف"}")
+                    stop()
+                } finally {
+                    runCatching { temporaryWav?.delete() }
+                }
+            }
+        }.onFailure {
+            enrollmentMode = false
+            running.set(false)
+            onListeningChanged(false)
+            onStatus("تعذر بدء تحليل التسجيل: ${it.message ?: "خطأ"}")
+            stop()
         }
     }
 
@@ -420,9 +502,9 @@ class VoiceDistressEngine(
         private const val SAMPLE_RATE = 16_000f
         private const val MIN_DISTRESS_AUDIO_SAMPLES = 8_000
         // Capture a longer clean window: 6 seconds total, requiring at least 2 seconds of voiced audio.
-        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 96_000
-        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 32_000
-        private const val MIN_ENROLLMENT_VOICED_FRAMES = 8
+        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 48_000
+        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 16_000
+        private const val MIN_ENROLLMENT_VOICED_FRAMES = 4
         private const val MIN_ENROLLMENT_VOICE_RMS = 0.010f
         private const val MIN_ENROLLMENT_VOICE_PEAK = 0.025f
         private const val MIN_VECTOR_SIZE = 64
