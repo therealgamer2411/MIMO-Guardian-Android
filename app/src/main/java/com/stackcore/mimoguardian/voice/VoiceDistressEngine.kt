@@ -49,6 +49,7 @@ class VoiceDistressEngine(
     @Volatile private var enrollmentMode = false
     @Volatile private var lastAlertAt = 0L
     @Volatile private var lastHintAt = 0L
+    @Volatile private var lastSpeakerExtractionFailure = "لم يُحدد سبب الفشل بعد."
 
     @Synchronized
     @Throws(IOException::class)
@@ -408,7 +409,7 @@ class VoiceDistressEngine(
         if (vector == null) {
             enrollmentMode = false
             stop()
-            onStatus("تعذر استخراج بصمة موثوقة من التسجيل. انتهى التسجيل ولن يُعاد تلقائيًا؛ اضغط إعادة المحاولة.")
+            onStatus("تعذر استخراج بصمة المتحدث: " + lastSpeakerExtractionFailure + ". انتهى التسجيل؛ أعد المحاولة بعد مراجعة السبب.")
             return
         }
 
@@ -432,43 +433,77 @@ class VoiceDistressEngine(
         minimumFrames: Int,
         minimumAudioSamples: Int
     ): FloatArray? {
-        if (audio.size < minimumAudioSamples) return null
-        val speechModel = speakerSpeechModel ?: return null
-        val speaker = speakerModel ?: return null
-        val recognizer = runCatching { Recognizer(speechModel, SAMPLE_RATE, speaker) }.getOrNull() ?: run {
-            showHint("تعذر إنشاء مستخرج بصمة المتحدث؛ تحقق من ملفات نموذج Vosk.")
+        if (audio.size < minimumAudioSamples) {
+            lastSpeakerExtractionFailure = "المقطع أقصر من الحد المطلوب (" + audio.size + " عينة)"
+            return null
+        }
+        val speechModel = speakerSpeechModel ?: run {
+            lastSpeakerExtractionFailure = "نموذج Vosk الصوتي غير محمّل"
+            return null
+        }
+        val speaker = speakerModel ?: run {
+            lastSpeakerExtractionFailure = "نموذج المتحدث vosk-model-spk-0.4 غير محمّل"
+            return null
+        }
+        val recognizer = runCatching { Recognizer(speechModel, SAMPLE_RATE, speaker) }.getOrElse { error ->
+            lastSpeakerExtractionFailure = "تعذر تهيئة Recognizer: " + error.javaClass.simpleName + ": " + (error.message ?: "بلا تفاصيل")
             return null
         }
         return try {
-            // Vosk may expose the speaker vector on a completed segment or only when
-            // the stream is finalized. Inspect both outputs instead of assuming the
-            // final JSON is the only place where the embedding exists.
-            recognizer.acceptWaveForm(audio, audio.size)
-            val segmentJson = runCatching { recognizer.getResult() }.getOrNull()
-            val finalJson = runCatching { recognizer.getFinalResult() }.getOrNull()
-            val candidates = listOfNotNull(segmentJson, finalJson).mapNotNull { json ->
-                runCatching {
-                    val result = JSONObject(json)
-                    val values = result.optJSONArray("spk") ?: return@runCatching null
-                    val frameCount = result.optInt("spk_frames", -1)
-                    if (values.length() < MIN_VECTOR_SIZE) return@runCatching null
-                    // Some Vosk builds omit spk_frames while still returning a valid vector.
-                    if (frameCount >= 0 && frameCount < minimumFrames) return@runCatching null
-                    val vector = FloatArray(values.length()) {
-                        values.optDouble(it, Double.NaN).toFloat()
-                    }
-                    if (vector.any { !it.isFinite() }) return@runCatching null
-                    val energy = vector.sumOf { (it * it).toDouble() }
-                    if (!energy.isFinite() || energy < MIN_VECTOR_ENERGY) return@runCatching null
-                    vector
-                }.getOrNull()
+            // Feed bounded PCM chunks so Vosk can detect speech endpoints and emit speaker metadata.
+            val resultJson = ArrayList<String>()
+            val chunkSize = 4_000 // 250 ms at 16 kHz
+            var offset = 0
+            while (offset < audio.size) {
+                val count = minOf(chunkSize, audio.size - offset)
+                val chunk = audio.copyOfRange(offset, offset + count)
+                if (recognizer.acceptWaveForm(chunk, count)) {
+                    runCatching { recognizer.getResult() }.getOrNull()?.takeIf { it.isNotBlank() }?.let(resultJson::add)
+                }
+                offset += count
             }
-            candidates.firstOrNull() ?: run {
-                showHint("محرك Vosk لم يُرجع متجه متحدث صالحًا. تحقق من توافق نموذج اللغة مع نموذج المتحدث، ثم أعد التسجيل.")
-                null
+            runCatching { recognizer.getFinalResult() }.getOrNull()?.takeIf { it.isNotBlank() }?.let(resultJson::add)
+
+            var sawSpeakerField = false
+            var rejection = "لم يُرجع Vosk حقل spk في نتيجة المقطع"
+            for (json in resultJson) {
+                val parsed = runCatching { JSONObject(json) }.getOrNull() ?: continue
+                val values = parsed.optJSONArray("spk") ?: continue
+                sawSpeakerField = true
+                val frames = parsed.optInt("spk_frames", -1)
+                if (values.length() < MIN_VECTOR_SIZE) {
+                    rejection = "طول متجه Vosk هو " + values.length() + " قيمة فقط"
+                    continue
+                }
+                if (frames >= 0 && frames < minimumFrames) {
+                    rejection = "spk_frames=" + frames + "، والمطلوب " + minimumFrames
+                    continue
+                }
+                val vector = FloatArray(values.length()) { values.optDouble(it, Double.NaN).toFloat() }
+                if (vector.any { !it.isFinite() }) {
+                    rejection = "متجه المتحدث يحتوي على قيم غير صالحة"
+                    continue
+                }
+                val energy = vector.sumOf { (it * it).toDouble() }
+                if (!energy.isFinite() || energy < MIN_VECTOR_ENERGY) {
+                    rejection = "متجه المتحدث فارغ أو طاقته منخفضة جدًا"
+                    continue
+                }
+                lastSpeakerExtractionFailure = ""
+                return vector
             }
+            if (!sawSpeakerField && resultJson.isEmpty()) {
+                rejection = "لم يُرجع Vosk أي نتيجة نهائية للمقطع"
+            } else if (!sawSpeakerField) {
+                val keys = resultJson.takeLast(2).mapNotNull {
+                    runCatching { JSONObject(it).keys().asSequence().toList().joinToString(",") }.getOrNull()
+                }.joinToString(" | ")
+                rejection = "نتيجة Vosk لا تحتوي spk؛ الحقول المستلمة: " + keys.ifBlank { "غير معروفة" }
+            }
+            lastSpeakerExtractionFailure = rejection
+            null
         } catch (error: Exception) {
-            showHint("فشل محرك بصمة المتحدث: ${error.javaClass.simpleName}: ${error.message ?: "خطأ غير معروف"}")
+            lastSpeakerExtractionFailure = "خطأ Vosk: " + error.javaClass.simpleName + ": " + (error.message ?: "بلا تفاصيل")
             null
         } finally {
             runCatching { recognizer.close() }
