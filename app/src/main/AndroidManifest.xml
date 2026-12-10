@@ -26,7 +26,7 @@
     <application
         android:name=".GuardianApplication"
         android:allowBackup="false"
-        android:label=".mimo"
+        android:label="MIMO Guardian"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
