@@ -110,30 +110,34 @@ fun MimoOnboardingScreen(
                         TextButton(onClick = { stage = 2 }) { Text("المتابعة دون بعض الصلاحيات", color = MutedText) }
                         Text("سيطلب Android موافقتك قبل استخدام أي صلاحية. يمكنك ضبطها لاحقًا من إعدادات الهاتف.", color = MutedText, fontSize = 10.sp, textAlign = TextAlign.Center, lineHeight = 17.sp)
                     }
-                    2 -> SetupPanel("تسجيل بصمة الصوت", "سجّل مقطعًا واحدًا بصوتك الطبيعي. سنوقف التسجيل بعد التقاطه ثم نعالج البصمة في الخلفية.") {
+                    2 -> SetupPanel("تسجيل بصمة الصوت", "سجّل صوتك بحرية مثل مسجل الهاتف، ثم اضغط إيقاف التسجيل. بعد حفظ المقطع كاملًا سنحلله لاستخراج بصمتك.") {
                         VoiceRecorderVisual(listening = voiceListening, processing = started && !voiceListening && !voiceEnrolled && !voiceStatus.contains("تعذر") && !voiceStatus.contains("فشل"))
                         Text(
                             when {
                                 voiceEnrolled -> "تم حفظ بصمتك بنجاح."
-                                voiceListening -> "التسجيل جارٍ — تحدث الآن بوضوح."
+                                voiceListening -> "التسجيل جارٍ — تحدث بحرية، وعندما تنتهي اضغط إيقاف التسجيل."
                                 started && voiceStatus.contains("جارٍ تحليل") -> "انتهى التسجيل — تحليل البصمة في الخلفية."
-                                started -> "اضغط بدء التسجيل، وتحدث بشكل طبيعي لمقطع واحد."
+                                started -> "اضغط بدء التسجيل، تحدث بحرية، ثم اضغط إيقاف التسجيل وتحليل البصمة."
                                 else -> "لن يبدأ الميكروفون إلا بعد ضغطك على زر التسجيل."
                             },
                             color = MainText, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center
                         )
                         StatusPanel(voiceStatus.ifBlank { "سيُحفظ قالب البصمة مشفرًا على هذا الهاتف." }, voiceListening)
                         val canRetry = listOf("تعذر", "فشل", "خطأ", "لم يتمكن", "لم تكن").any { voiceStatus.contains(it, ignoreCase = true) }
-                        val enrollmentActive = started && !canRetry && !voiceEnrolled
+                        val processing = started && !voiceListening && !canRetry && !voiceEnrolled
                         PrimaryAction(
                             when {
                                 voiceEnrolled -> "تم تسجيل البصمة"
-                                enrollmentActive -> "جارٍ التسجيل أو التحليل…"
-                                canRetry -> "إعادة تسجيل عينة واحدة"
+                                voiceListening -> "إيقاف التسجيل وتحليل البصمة"
+                                processing -> "جارٍ تجهيز التسجيل أو تحليله…"
+                                canRetry -> "إعادة التسجيل"
                                 else -> "بدء التسجيل"
                             },
-                            onClick = { started = true; onStartVoiceEnrollment() },
-                            enabled = !enrollmentActive && !voiceEnrolled
+                            onClick = {
+                                if (!voiceListening) started = true
+                                onStartVoiceEnrollment()
+                            },
+                            enabled = voiceListening || (!processing && !voiceEnrolled)
                         )
                         TextButton(onClick = { onSkipVoice(); stage = 3 }) { Text("المتابعة دون بصمة صوتية", color = MutedText) }
                         Text("كشف السقوط وSOS اليدوي مستقلان عن بصمة الصوت.", color = Warn, fontSize = 10.sp, textAlign = TextAlign.Center)
