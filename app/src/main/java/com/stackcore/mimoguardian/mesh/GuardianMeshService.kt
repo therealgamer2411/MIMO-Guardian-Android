@@ -55,6 +55,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     private val incidentPublicationLock = Any()
     private var incidentPublicationInProgress = false
     private var voiceEngine: VoiceDistressEngine? = null
+    private var voiceSetupJob: Job? = null
+    @Volatile private var voicePipelineGeneration: Int = 0
     private var fallWarningRingtone: Ringtone? = null
     private var fallWarningVibrator: Vibrator? = null
 
@@ -345,65 +347,102 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             updateServiceNotification("يلزم منح إذن الميكروفون من واجهة التطبيق أولًا")
             return
         }
+
+        // A rapid enable/disable or repeated tap must never let an older model-install
+        // coroutine start a stale microphone engine after the user's latest choice.
+        val generation = ++voicePipelineGeneration
+        voiceSetupJob?.cancel()
+        voiceEngine?.stop()
+        voiceEngine = null
+
         startRelay()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             startForeground(SERVICE_NOTIFICATION_ID, serviceNotification("تهيئة المراقبة الصوتية المحلية"),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         }
-        voiceEngine?.stop()
-        voiceEngine = VoiceDistressEngine(applicationContext,
+
+        lateinit var engine: VoiceDistressEngine
+        engine = VoiceDistressEngine(applicationContext,
             onStatus = { status ->
-                if (status.startsWith("توقفت المراقبة الصوتية")) {
-                    runtimePrefs().edit()
-                        .putBoolean(KEY_VOICE_ENABLED, false)
-                        .putBoolean(KEY_VOICE_LISTENING, false)
-                        .apply()
+                if (voicePipelineGeneration == generation && voiceEngine === engine) {
+                    if (status.startsWith("توقفت المراقبة الصوتية")) {
+                        runtimePrefs().edit()
+                            .putBoolean(KEY_VOICE_ENABLED, false)
+                            .putBoolean(KEY_VOICE_LISTENING, false)
+                            .apply()
+                    }
+                    updateServiceNotification(status)
                 }
-                updateServiceNotification(status)
             },
             onEnrolled = {
-                runtimePrefs().edit().putBoolean(KEY_VOICE_ENROLLED, true).putBoolean(KEY_VOICE_ENABLED, false).apply()
-                updateServiceNotification("اكتمل تسجيل بصمة صوت صاحب الحساب. تبدأ المراقبة الصوتية الآن.")
-                startVoicePipeline(false)
+                if (voicePipelineGeneration == generation && voiceEngine === engine) {
+                    runtimePrefs().edit().putBoolean(KEY_VOICE_ENROLLED, true).putBoolean(KEY_VOICE_ENABLED, false).apply()
+                    updateServiceNotification("اكتمل تسجيل بصمة صوت صاحب الحساب. تبدأ المراقبة الصوتية الآن.")
+                    startVoicePipeline(false)
+                }
             },
             onOwnerDistress = { phrase, score ->
-                updateServiceNotification("تم التحقق من بصمة صاحب الحساب وعبارة الاستغاثة — جارٍ إنشاء البلاغ")
-                publishVoiceDistress(phrase, score)
+                if (voicePipelineGeneration == generation && voiceEngine === engine) {
+                    updateServiceNotification("تم التحقق من بصمة صاحب الحساب وعبارة الاستغاثة — جارٍ إنشاء البلاغ")
+                    publishVoiceDistress(phrase, score)
+                }
             },
             onListeningChanged = { listening ->
-                runtimePrefs().edit().putBoolean(KEY_VOICE_LISTENING, listening).apply()
+                if (voicePipelineGeneration == generation && voiceEngine === engine) {
+                    runtimePrefs().edit().putBoolean(KEY_VOICE_LISTENING, listening).apply()
+                }
             },
             onPartialSpeech = { partial ->
-                runtimePrefs().edit()
-                    .putString(KEY_VOICE_PARTIAL, partial.take(90))
-                    .putLong(KEY_VOICE_LAST_ACTIVITY, System.currentTimeMillis())
-                    .apply()
+                if (voicePipelineGeneration == generation && voiceEngine === engine) {
+                    runtimePrefs().edit()
+                        .putString(KEY_VOICE_PARTIAL, partial.take(90))
+                        .putLong(KEY_VOICE_LAST_ACTIVITY, System.currentTimeMillis())
+                        .apply()
+                }
             },
             onAcousticEvidence = { label, score ->
-                updateServiceNotification(
-                    "تم رصد صوت متكرر يشبه ${label} (درجة النموذج ${"%.2f".format(score)}). هذه إشارة صوتية للمراجعة وليست بلاغ طوارئ تلقائيًا."
-                )
+                if (voicePipelineGeneration == generation && voiceEngine === engine) {
+                    updateServiceNotification(
+                        "تم رصد صوت متكرر يشبه ${label} (درجة النموذج ${"%.2f".format(score)}). هذه إشارة صوتية للمراجعة وليست بلاغ طوارئ تلقائيًا."
+                    )
+                }
             })
+        voiceEngine = engine
         runtimePrefs().edit()
             .putBoolean(KEY_VOICE_LISTENING, false)
             .putString(KEY_VOICE_PARTIAL, "")
             .apply()
-        serviceScope.launch {
+
+        voiceSetupJob = serviceScope.launch {
             try {
-                val models = VoiceModelInstaller(applicationContext).ensureInstalled { updateServiceNotification(it) }
-                voiceEngine?.start(models.moonshineModelRootPath, models.speakerSpeechModelPath, models.speakerModelPath, enroll)
-                runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, !enroll).apply()
+                val models = VoiceModelInstaller(applicationContext).ensureInstalled { status ->
+                    if (voicePipelineGeneration == generation && voiceEngine === engine) {
+                        updateServiceNotification(status)
+                    }
+                }
+                if (voicePipelineGeneration != generation || voiceEngine !== engine || !isActive) return@launch
+                engine.start(models.moonshineModelRootPath, models.speakerSpeechModelPath, models.speakerModelPath, enroll)
+                if (voicePipelineGeneration == generation && voiceEngine === engine) {
+                    runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, !enroll).apply()
+                }
             } catch (error: Exception) {
-                runtimePrefs().edit()
-                    .putBoolean(KEY_VOICE_ENABLED, false)
-                    .putBoolean(KEY_VOICE_LISTENING, false)
-                    .apply()
-                updateServiceNotification("تعذر تجهيز الصوت المحلي: ${error.message ?: "خطأ غير معروف"}")
+                if (voicePipelineGeneration == generation && voiceEngine === engine) {
+                    runtimePrefs().edit()
+                        .putBoolean(KEY_VOICE_ENABLED, false)
+                        .putBoolean(KEY_VOICE_LISTENING, false)
+                        .apply()
+                    updateServiceNotification("تعذر تجهيز الصوت المحلي: ${error.message ?: "خطأ غير معروف"}")
+                }
             }
         }
     }
 
     private fun stopVoicePipeline() {
+        // Invalidate callbacks and cancel any pending asset installation before
+        // releasing the recorder/model handles.
+        voicePipelineGeneration++
+        voiceSetupJob?.cancel()
+        voiceSetupJob = null
         voiceEngine?.stop()
         voiceEngine = null
         runtimePrefs().edit()
@@ -848,6 +887,9 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         pendingFallJob = null
         // Release the microphone engine without clearing the user's monitoring preference.
         // START_STICKY recreation can then reinitialize it from the persisted enrollment.
+        voicePipelineGeneration++
+        voiceSetupJob?.cancel()
+        voiceSetupJob = null
         voiceEngine?.stop()
         voiceEngine = null
         runtimePrefs().edit().putBoolean(KEY_VOICE_LISTENING, false).apply()
