@@ -84,6 +84,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             ACTION_RESOLVE_INCIDENT -> resolveActiveIncident()
             ACTION_DISABLE_FALL -> stopFallMonitoring()
             ACTION_ENROLL_VOICE -> startVoicePipeline(true)
+            ACTION_FINISH_VOICE_ENROLLMENT -> voiceEngine?.finishEnrollmentRecording()
             ACTION_ENABLE_VOICE -> startVoicePipeline(false)
             ACTION_DISABLE_VOICE -> stopVoicePipeline()
             ACTION_ENABLE_FALL -> {
@@ -377,9 +378,12 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             },
             onEnrolled = {
                 if (voicePipelineGeneration == generation && voiceEngine === engine) {
-                    runtimePrefs().edit().putBoolean(KEY_VOICE_ENROLLED, true).putBoolean(KEY_VOICE_ENABLED, false).apply()
-                    updateServiceNotification("اكتمل تسجيل بصمة صوت صاحب الحساب. تبدأ المراقبة الصوتية الآن.")
-                    startVoicePipeline(false)
+                    runtimePrefs().edit()
+                        .putBoolean(KEY_VOICE_ENROLLED, true)
+                        .putBoolean(KEY_VOICE_ENABLED, false)
+                        .putBoolean(KEY_VOICE_LISTENING, false)
+                        .apply()
+                    updateServiceNotification("اكتمل استخراج بصمة صاحب الحساب وحُفظت مشفرة على الهاتف. فعّل مراقبة الاستغاثة الصوتية بصورة منفصلة عند الحاجة.")
                 }
             },
             onOwnerDistress = { phrase, score ->
@@ -910,6 +914,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         const val ACTION_CANCEL_FALL = "com.stackcore.mimoguardian.mesh.CANCEL_FALL"
         const val ACTION_MANUAL_SOS = "com.stackcore.mimoguardian.mesh.MANUAL_SOS"
         const val ACTION_ENROLL_VOICE = "com.stackcore.mimoguardian.mesh.ENROLL_VOICE"
+        const val ACTION_FINISH_VOICE_ENROLLMENT = "com.stackcore.mimoguardian.mesh.FINISH_VOICE_ENROLLMENT"
         const val ACTION_ENABLE_VOICE = "com.stackcore.mimoguardian.mesh.ENABLE_VOICE"
         const val ACTION_DISABLE_VOICE = "com.stackcore.mimoguardian.mesh.DISABLE_VOICE"
         const val ACTION_RESOLVE_INCIDENT = "com.stackcore.mimoguardian.mesh.RESOLVE_INCIDENT"
