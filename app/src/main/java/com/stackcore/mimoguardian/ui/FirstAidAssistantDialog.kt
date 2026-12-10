@@ -28,6 +28,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private const val VOICE_POLL_INTERVAL_MS = 450L
+private const val VOICE_STABILITY_WINDOW_MS = 1_400L
+
 @Composable
 fun FirstAidAssistantDialog(
     onDismiss: () -> Unit,
@@ -116,7 +119,6 @@ fun FirstAidAssistantDialog(
             android.content.Context.MODE_PRIVATE
         )
         var lastActivityAt = runtime.getLong(GuardianMeshService.KEY_VOICE_LAST_ACTIVITY, 0L)
-        var lastRecognizedText = ""
         while (true) {
             voiceListening = runtime.getBoolean(GuardianMeshService.KEY_VOICE_LISTENING, false)
             val activityAt = runtime.getLong(GuardianMeshService.KEY_VOICE_LAST_ACTIVITY, 0L)
@@ -125,11 +127,9 @@ fun FirstAidAssistantDialog(
                 voiceListening &&
                 activityAt > lastActivityAt &&
                 recognized.isNotBlank() &&
-                recognized != lastRecognizedText &&
                 System.currentTimeMillis() - activityAt >= VOICE_STABILITY_WINDOW_MS
             ) {
                 lastActivityAt = activityAt
-                lastRecognizedText = recognized
                 runCatching {
                     val entry = withContext(Dispatchers.IO) {
                         store.append(id, "NEARBY_VOICE", recognized, "UNVERIFIED_SPEECH_TO_TEXT")
@@ -421,8 +421,4 @@ fun FirstAidAssistantDialog(
         }
     }
 
-    companion object {
-        private const val VOICE_POLL_INTERVAL_MS = 450L
-        private const val VOICE_STABILITY_WINDOW_MS = 1_400L
-    }
 }
