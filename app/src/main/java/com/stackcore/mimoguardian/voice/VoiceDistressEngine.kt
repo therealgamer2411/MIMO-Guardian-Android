@@ -135,7 +135,7 @@ class VoiceDistressEngine(
             }
             onStatus(
                 when {
-                    enroll -> "الميكروفون يعمل. قل أربع جمل مختلفة، كل جملة لمدة 4-5 ثوانٍ."
+                    enroll -> "الميكروفون يعمل. نحتاج أربع عينات صوتية قصيرة؛ تحدث قليلًا في كل مرة."
                     pipeline.acousticAvailable -> "المراقبة تعمل محليًا: فهم الكلام وتحليل الأصوات من ميكروفون واحد."
                     else -> "المراقبة تعمل محليًا عبر فهم الكلام؛ مصنف الأصوات غير متاح حاليًا."
                 }
@@ -397,16 +397,16 @@ class VoiceDistressEngine(
     companion object {
         private const val SAMPLE_RATE = 16_000f
         private const val MIN_DISTRESS_AUDIO_SAMPLES = 8_000
-        // Four seconds of capture, including at least one second of real voiced audio.
-        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 64_000
-        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 16_000
-        private const val MIN_ENROLLMENT_VOICED_FRAMES = 8
+        // Short sample window: 2.5 seconds total, with at least 1.5 seconds of actual speech.
+        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 40_000
+        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 24_000
+        private const val MIN_ENROLLMENT_VOICED_FRAMES = 5
         private const val MIN_ENROLLMENT_VOICE_RMS = 0.010f
         private const val MIN_ENROLLMENT_VOICE_PEAK = 0.025f
         private const val MIN_VECTOR_SIZE = 64
         private const val MIN_VECTOR_ENERGY = 1e-10
         private const val MIN_DISTRESS_SPEAKER_FRAMES = 50
-        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 120
+        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 60
         // This cosine threshold is provisional and must be calibrated on this app's field data.
         private const val OWNER_MATCH_THRESHOLD = 0.55f
         private const val ALERT_COOLDOWN_MS = 180_000L
