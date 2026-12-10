@@ -32,6 +32,10 @@ class VoiceDistressEngine(
     private val store = VoiceBiometricStore(appContext)
     private val running = AtomicBoolean(false)
     private val enrollmentVectors = mutableListOf<FloatArray>()
+    // Moonshine may split one spoken sentence into several short transcript segments.
+    // Keep a bounded rolling buffer so speaker enrollment is not tied to ASR segmentation.
+    private val enrollmentAudioChunks = mutableListOf<FloatArray>()
+    private var enrollmentAudioSamples = 0
     private var sharedAudio: SharedAudioTranscriber? = null
     private var speakerSpeechModel: Model? = null
     private var speakerModel: SpeakerModel? = null
@@ -51,6 +55,8 @@ class VoiceDistressEngine(
         stop()
         enrollmentMode = enroll
         enrollmentVectors.clear()
+        enrollmentAudioChunks.clear()
+        enrollmentAudioSamples = 0
 
         try {
             speakerSpeechModel = Model(speakerSpeechModelPath)
@@ -145,23 +151,49 @@ class VoiceDistressEngine(
         if (audio == null || audio.isEmpty()) return
 
         if (enrollmentMode) {
-            val vector = extractSpeakerVector(
-                audio,
-                MIN_ENROLLMENT_SPEAKER_FRAMES,
-                MIN_ENROLLMENT_AUDIO_SAMPLES
-            )
-            if (!running.get()) return
-            if (vector == null) {
-                showHint("لم نلتقط عينة صوت كافية للبصمة. قل جملة طبيعية لمدة 4-5 ثوانٍ.")
-                return
-            }
             synchronized(enrollmentVectors) {
                 if (!running.get() || !enrollmentMode) return
+                // Preserve short recognized fragments and join them until there is enough
+                // speech for a speaker vector. This avoids rejecting normal ASR segmentation.
+                enrollmentAudioChunks.add(audio.copyOf())
+                enrollmentAudioSamples += audio.size
+                if (enrollmentAudioSamples < MIN_ENROLLMENT_AUDIO_SAMPLES) {
+                    onStatus("التقطت صوتك — جاري تجميع العينة (${(enrollmentAudioSamples * 100 / SAMPLE_RATE / 10).coerceAtMost(99)}%). استمر في الكلام بشكل طبيعي.")
+                    return
+                }
+
+                var combined = FloatArray(enrollmentAudioSamples)
+                var offset = 0
+                enrollmentAudioChunks.forEach { chunk ->
+                    System.arraycopy(chunk, 0, combined, offset, chunk.size)
+                    offset += chunk.size
+                }
+
+                val vector = extractSpeakerVector(
+                    combined,
+                    MIN_ENROLLMENT_SPEAKER_FRAMES,
+                    MIN_ENROLLMENT_AUDIO_SAMPLES
+                )
+                if (!running.get() || !enrollmentMode) return
+                if (vector == null) {
+                    // Keep at most six seconds to bound memory and allow another fragment
+                    // to improve the sample instead of throwing away the user's speech.
+                    val keepSamples = MAX_ENROLLMENT_AUDIO_SAMPLES
+                    if (combined.size > keepSamples) combined = combined.copyOfRange(combined.size - keepSamples, combined.size)
+                    enrollmentAudioChunks.clear()
+                    enrollmentAudioChunks.add(combined)
+                    enrollmentAudioSamples = combined.size
+                    showHint("الصوت وصل، لكن لم تكتمل بيانات بصمة المتحدث بعد. قرّب الهاتف وتحدث بصوتك الطبيعي دون استعجال.")
+                    return
+                }
+
+                enrollmentAudioChunks.clear()
+                enrollmentAudioSamples = 0
                 if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
                     enrollmentVectors.add(vector)
                     onStatus(
-                        "تم تسجيل العينة ${enrollmentVectors.size}/" +
-                            "${VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES}. خذ نفسًا ثم قل جملة جديدة."
+                        "تم قبول العينة ${enrollmentVectors.size}/" +
+                            "${VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES}. خذ نفسًا ثم قل جملة أخرى."
                     )
                 }
                 if (enrollmentVectors.size >= VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
@@ -175,7 +207,6 @@ class VoiceDistressEngine(
                         .onFailure {
                             onStatus("فشل حفظ بصمة الصوت: ${it.message ?: "خطأ"}")
                         }
-                }
             }
             return
         }
@@ -268,11 +299,12 @@ class VoiceDistressEngine(
     companion object {
         private const val SAMPLE_RATE = 16_000f
         private const val MIN_DISTRESS_AUDIO_SAMPLES = 8_000
-        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 64_000
+        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 48_000
+        private const val MAX_ENROLLMENT_AUDIO_SAMPLES = 96_000
         private const val MIN_VECTOR_SIZE = 64
         private const val MIN_VECTOR_ENERGY = 1e-10
         private const val MIN_DISTRESS_SPEAKER_FRAMES = 50
-        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 350
+        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 120
         // This cosine threshold is provisional and must be calibrated on this app's field data.
         private const val OWNER_MATCH_THRESHOLD = 0.55f
         private const val ALERT_COOLDOWN_MS = 180_000L
