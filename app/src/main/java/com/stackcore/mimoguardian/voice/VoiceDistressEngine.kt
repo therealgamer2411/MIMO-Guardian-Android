@@ -62,12 +62,17 @@ class VoiceDistressEngine(
         }
 
         try {
-            speakerSpeechModel = Model(speakerSpeechModelPath)
-            speakerModel = SpeakerModel(speakerModelPath)
             val executor = Executors.newSingleThreadExecutor { runnable ->
                 Thread(runnable, "mimo-speaker-verify").apply { isDaemon = true }
             }
             worker = executor
+            // During enrollment, open the microphone first. Loading the native Vosk
+            // models can take several seconds on mid-range phones, so do it on the
+            // speaker worker while PCM capture is already running.
+            if (!enroll) {
+                speakerSpeechModel = Model(speakerSpeechModelPath)
+                speakerModel = SpeakerModel(speakerModelPath)
+            }
 
             onStatus(
                 if (enroll) "يتم تحميل نموذج الصوت العربي المحلي..."
@@ -108,6 +113,22 @@ class VoiceDistressEngine(
             running.set(true)
             pipeline.start()
             onListeningChanged(true)
+            if (enroll) {
+                executor.execute {
+                    try {
+                        speakerSpeechModel = Model(speakerSpeechModelPath)
+                        speakerModel = SpeakerModel(speakerModelPath)
+                        if (running.get() && enrollmentMode) {
+                            onStatus("الميكروفون جاهز. تحدث الآن؛ يتم تجهيز بصمتك محليًا.")
+                        }
+                    } catch (error: Exception) {
+                        if (running.get() && enrollmentMode) {
+                            onStatus("تعذر تحميل نموذج بصمة الصوت: ${error.message ?: "خطأ غير معروف"}")
+                            stop()
+                        }
+                    }
+                }
+            }
             onStatus(
                 when {
                     enroll -> "الميكروفون يعمل. قل أربع جمل مختلفة، كل جملة لمدة 4-5 ثوانٍ."
