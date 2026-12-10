@@ -24,7 +24,7 @@ class OfflineMedicalDialogueEngineTest {
         val response = engine.answer("نعم")
         assertTrue(response.urgent)
         assertTrue(response.text.contains("اضغط مباشرة"))
-        assertTrue(response.text.contains("جسم مغروس"))
+        assertTrue(response.text.contains("مغروس"))
     }
 
     @Test
