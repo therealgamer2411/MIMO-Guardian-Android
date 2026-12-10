@@ -91,14 +91,14 @@ fun MimoOnboardingScreen(
                         DarkField(name, { name = it; error = "" }, "الاسم الكامل")
                         DarkField(email, { email = it; error = "" }, "البريد الإلكتروني")
                         if (error.isNotBlank()) Text(error, color = Color(0xFFFF7889), fontSize = 11.sp)
-                        PrimaryAction("حفظ ومتابعة") {
+                        PrimaryAction("حفظ ومتابعة", onClick = {
                             if (name.trim().length < 2 || !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
                                 error = "أدخل اسمًا وبريدًا إلكترونيًا صحيحًا."
                             } else {
                                 onSaveProfile(name.trim(), email.trim())
                                 stage = 1
                             }
-                        }
+                        })
                         TextButton(onClick = { stage = 1 }) { Text("المتابعة لاحقًا", color = MutedText) }
                         Text("تُحفظ بياناتك على الهاتف بصورة مشفّرة.", color = MutedText, fontSize = 10.sp)
                     }
