@@ -118,8 +118,16 @@ fun MimoOnboardingScreen(
                             progress = { ((Regex("(\\d)/4").find(voiceStatus)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f) / 4f).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape), color = Glow, trackColor = Color(0xFFDCE8E2)
                         )
-                        val canRetry = listOf("تعذر", "فشل", "تعطلت", "لم يتم منح").any { voiceStatus.contains(it) }
-                        ActionButton(if (started && !canRetry) "التسجيل جارٍ…" else if (canRetry) "إعادة محاولة التسجيل" else "بدء تسجيل البصمة", { started = true; onStartVoiceEnrollment() }, !started || canRetry)
+                        val canRetry = listOf(
+                            "تعذر", "فشل", "تعطلت", "لم يتم منح",
+                            "توقفت المراقبة الصوتية", "خطأ", "لم يتمكن"
+                        ).any { voiceStatus.contains(it, ignoreCase = true) }
+                        val enrollmentActive = started && !canRetry && !voiceEnrolled
+                        ActionButton(
+                            if (enrollmentActive) "التسجيل جارٍ…" else if (canRetry) "إعادة محاولة التسجيل" else "بدء تسجيل البصمة",
+                            { started = true; onStartVoiceEnrollment() },
+                            enabled = !enrollmentActive
+                        )
                         TextButton(onClick = { onSkipVoice(); stage = 3 }) { Text("المتابعة دون بصمة صوتية", color = MutedText) }
                         Text("السقوط وSOS اليدوي يعملان بصورة مستقلة عن البصمة.", color = Warn, fontSize = 10.sp, textAlign = TextAlign.Center)
                     }
