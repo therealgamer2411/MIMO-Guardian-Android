@@ -31,9 +31,10 @@ data class MedicalSessionSnapshot(
 
 /**
  * Encrypted, app-private, offline-only medical conversation journal.
- * Each session has its own Android Keystore key so deleting one session can
- * cryptographically invalidate its key without affecting other sessions.
- * The store has no networking code and is intentionally not connected to Make.
+ * New sessions use individual Android Keystore keys so deleting one session
+ * can invalidate its key without affecting other sessions. Existing v1 records
+ * are transparently migrated from the former shared key when next read.
+ * This store has no networking code and is intentionally not connected to Make.
  */
 class MedicalSessionStore(context: Context) {
     private val root = File(context.applicationContext.noBackupFilesDir, "medical_sessions")
@@ -92,8 +93,6 @@ class MedicalSessionStore(context: Context) {
         temporary.delete()
         backup.delete()
 
-        // Delete the per-session key as well as the encrypted file. This makes
-        // recovered copies of the ciphertext unusable with the app's Keystore.
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         keyStore.deleteEntry(sessionKeyAlias(sessionId))
         return true
@@ -104,8 +103,8 @@ class MedicalSessionStore(context: Context) {
         requireValidId(sessionId)
         val file = sessionFile(sessionId)
         if (!file.isFile) return null
-        val payload = decrypt(file.readBytes(), sessionId)
-        val rootJson = JSONObject(String(payload, Charsets.UTF_8))
+        val (plainText, needsMigration) = decrypt(file.readBytes(), sessionId)
+        val rootJson = JSONObject(String(plainText, Charsets.UTF_8))
         val entriesJson = rootJson.optJSONArray("entries") ?: JSONArray()
         val entries = buildList {
             for (index in 0 until entriesJson.length()) {
@@ -120,13 +119,15 @@ class MedicalSessionStore(context: Context) {
                 )
             }
         }
-        return MedicalSessionSnapshot(
+        val snapshot = MedicalSessionSnapshot(
             id = rootJson.getString("id"),
             linkedSosId = rootJson.optString("linkedSosId").takeIf { it.isNotBlank() && it != "null" },
             startedAtEpochMs = rootJson.getLong("startedAt"),
             endedAtEpochMs = rootJson.optLong("endedAt").takeIf { it > 0L },
             entries = entries
         )
+        if (needsMigration) write(snapshot)
+        return snapshot
     }
 
     @Synchronized
@@ -196,16 +197,24 @@ class MedicalSessionStore(context: Context) {
         return cipher.iv + cipher.doFinal(plainText)
     }
 
-    private fun decrypt(payload: ByteArray, sessionId: String): ByteArray {
+    private fun decrypt(payload: ByteArray, sessionId: String): Pair<ByteArray, Boolean> {
         require(payload.size > GCM_IV_BYTES + GCM_TAG_BYTES) { "سجل الطوارئ المشفر غير مكتمل" }
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val perSessionKey = keyStore.getKey(sessionKeyAlias(sessionId), null) as? SecretKey
+        if (perSessionKey != null) return decryptPayload(payload, perSessionKey) to false
+
+        // Backward compatibility: decrypt the old v1 format and immediately
+        // rewrite it using the new per-session key.
+        val legacyKey = keyStore.getKey(LEGACY_KEY_ALIAS, null) as? SecretKey
+            ?: error("مفتاح تشفير سجل الطوارئ غير متاح")
+        return decryptPayload(payload, legacyKey) to true
+    }
+
+    private fun decryptPayload(payload: ByteArray, key: SecretKey): ByteArray {
         val iv = payload.copyOfRange(0, GCM_IV_BYTES)
         val encrypted = payload.copyOfRange(GCM_IV_BYTES, payload.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(
-            Cipher.DECRYPT_MODE,
-            encryptionKey(sessionKeyAlias(sessionId)),
-            GCMParameterSpec(GCM_TAG_BITS, iv)
-        )
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
         return cipher.doFinal(encrypted)
     }
 
@@ -236,6 +245,7 @@ class MedicalSessionStore(context: Context) {
     }
 
     companion object {
+        private const val LEGACY_KEY_ALIAS = "mimo_medical_session_aes_v1"
         private const val MAX_ENTRY_CHARS = 4_000
         private const val GCM_IV_BYTES = 12
         private const val GCM_TAG_BYTES = 16
