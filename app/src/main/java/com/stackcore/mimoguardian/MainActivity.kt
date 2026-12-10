@@ -46,20 +46,20 @@ import com.stackcore.mimoguardian.ui.FirstAidAssistantDialog
 import com.stackcore.mimoguardian.ui.MimoOnboardingScreen
 import kotlinx.coroutines.delay
 
-private val Ink = Color(0xFF173B35)
-private val Navy = Color(0xFF123B36)
-private val NavySoft = Color(0xFF24564E)
-private val Blue = Color(0xFF287A78)
-private val Teal = Color(0xFF168477)
-private val Mint = Color(0xFFE2F2EC)
-private val Gold = Color(0xFFE6B85C)
-private val Canvas = Color(0xFFF3F7F4)
-private val Muted = Color(0xFF71837D)
-private val Line = Color(0xFFE1EAE5)
-private val White = Color(0xFFFFFFFF)
-private val Danger = Color(0xFFD94F5C)
-private val SoftBlue = Color(0xFFE8F1F5)
-private val SoftAmber = Color(0xFFFFF4DF)
+private val Ink = Color(0xFFEAF3FF)
+private val Navy = Color(0xFF06152F)
+private val NavySoft = Color(0xFF0B2B58)
+private val Blue = Color(0xFF1675D1)
+private val Teal = Color(0xFF16B8E8)
+private val Mint = Color(0xFF0B3150)
+private val Gold = Color(0xFFF5C45D)
+private val Canvas = Color(0xFF050D20)
+private val Muted = Color(0xFFA7B8D0)
+private val Line = Color(0xFF1B3557)
+private val White = Color(0xFF0C1B35)
+private val Danger = Color(0xFFFF435B)
+private val SoftBlue = Color(0xFF102B4A)
+private val SoftAmber = Color(0xFF382B18)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -242,7 +242,7 @@ private fun GuardianApplicationUi() {
         )
     }
 
-    val scheme = lightColorScheme(
+    val scheme = darkColorScheme(
         primary = Blue, onPrimary = White, secondary = Teal, onSecondary = White,
         background = Canvas, onBackground = Ink, surface = White, onSurface = Ink,
         error = Danger, outline = Line
@@ -494,7 +494,7 @@ private fun OnePageDashboard(
                     else -> "تحتاج إعدادًا"
                 },
                 symbol = "◖",
-                active = voiceListening,
+                active = voiceEnabled,
                 modifier = Modifier.weight(1f),
                 onClick = { activeSection = DashboardSection.VOICE }
             )
@@ -860,24 +860,37 @@ private fun FeatureNavigationCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val stateColor = if (active) Color(0xFF35D6A1) else Color(0xFFFFB84D)
     Surface(
-        modifier = modifier.heightIn(min = 112.dp).clickable(onClick = onClick),
+        modifier = modifier.heightIn(min = 122.dp).clickable(onClick = onClick),
         color = White,
         shape = RoundedCornerShape(21.dp),
-        border = BorderStroke(1.dp, if (active) Color(0xFFC8E4D9) else Line),
-        shadowElevation = 1.dp
+        border = BorderStroke(1.dp, if (active) Color(0xFF167B83) else Line),
+        shadowElevation = if (active) 5.dp else 1.dp
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(if (active) Mint else SoftBlue),
+                    Modifier.size(40.dp).clip(RoundedCornerShape(13.dp))
+                        .background(if (active) Color(0xFF0D4050) else SoftBlue),
                     contentAlignment = Alignment.Center
-                ) { Text(symbol, color = if (active) Teal else Blue, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+                ) {
+                    Text(symbol, color = if (active) Color(0xFF51D9FF) else Muted, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                }
                 Spacer(Modifier.weight(1f))
-                Text("‹", color = Teal, fontSize = 22.sp)
+                Surface(color = if (active) Color(0xFF103F3C) else Color(0xFF3B2C1A), shape = CircleShape) {
+                    Row(
+                        Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(stateColor))
+                        Text(if (active) "يعمل" else "متوقف", color = stateColor, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
             }
             Text(title, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-            Text(status, color = if (active) Teal else Muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            Text(status, color = if (active) Color(0xFF70DDBB) else Muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -904,7 +917,7 @@ private fun HeaderBlock(subtitle: String) {
             Text(subtitle, color = Muted, fontSize = 11.sp)
         }
         Box(Modifier.size(54.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Navy, Blue))), contentAlignment = Alignment.Center) {
-            Text("M", color = Gold, fontSize = 30.sp, fontWeight = FontWeight.Black)
+            Text("⬡", color = Color(0xFF29C8FF), fontSize = 38.sp, fontWeight = FontWeight.Black)
         }
     }
 }
@@ -914,7 +927,7 @@ private fun HeroEmergencyCard(protected: Boolean, onSos: () -> Unit) {
     Box(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(30.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF0E4038), Color(0xFF176B5C), Color(0xFF27877A))))
+            .background(Brush.linearGradient(listOf(Color(0xFF06152F), Color(0xFF0B2B58), Color(0xFF075B91))))
     ) {
         Column(Modifier.padding(21.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
