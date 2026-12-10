@@ -34,6 +34,9 @@ class VoiceDistressEngine(
     private val enrollmentVectors = mutableListOf<FloatArray>()
     // Enrollment consumes the microphone PCM stream directly; it never depends on ASR transcripts.
     private val enrollmentAudioBuffer = ArrayList<Float>()
+    private val enrollmentBufferLock = Any()
+    @Volatile private var enrollmentExtractionPending = false
+    @Volatile private var lastEnrollmentProgressAt = 0L
     private var sharedAudio: SharedAudioTranscriber? = null
     private var speakerSpeechModel: Model? = null
     private var speakerModel: SpeakerModel? = null
@@ -53,7 +56,10 @@ class VoiceDistressEngine(
         stop()
         enrollmentMode = enroll
         enrollmentVectors.clear()
-        enrollmentAudioBuffer.clear()
+        synchronized(enrollmentBufferLock) {
+            enrollmentAudioBuffer.clear()
+            enrollmentExtractionPending = false
+        }
 
         try {
             speakerSpeechModel = Model(speakerSpeechModelPath)
@@ -72,11 +78,9 @@ class VoiceDistressEngine(
                 modelRootPath = moonshineModelRootPath,
                 useDistressKeyterms = !enroll,
                 enableAcousticEvents = !enroll,
+                enableSpeechRecognition = !enroll,
                 onAudioFrame = { frame ->
-                    if (enroll && running.get()) {
-                        runCatching { executor.execute { handleEnrollmentAudioFrame(frame) } }
-                            .onFailure { onStatus("تعذر تجهيز عينة الصوت: ${it.message ?: "خطأ"}") }
-                    }
+                    if (enroll && running.get()) collectEnrollmentAudioFrame(frame, executor)
                 },
                 onPartialText = { text ->
                     if (running.get() && text.isNotBlank()) onPartialSpeech(text)
@@ -187,22 +191,54 @@ class VoiceDistressEngine(
     }
 
     /**
-     * Collects actual microphone PCM independently of speech recognition.
-     * Short pauses or ASR segmentation therefore cannot discard a user's sample.
+     * Collect microphone PCM on the capture callback, but schedule expensive Vosk
+     * inference only once a complete window is available. This avoids queuing hundreds
+     * of tiny frame tasks behind a multi-second native inference call.
      */
-    private fun handleEnrollmentAudioFrame(frame: FloatArray) {
+    private fun collectEnrollmentAudioFrame(frame: FloatArray, executor: ExecutorService) {
         if (!running.get() || !enrollmentMode || frame.isEmpty()) return
-        enrollmentAudioBuffer.ensureCapacity(enrollmentAudioBuffer.size + frame.size)
-        frame.forEach { enrollmentAudioBuffer.add(it) }
-
-        if (enrollmentAudioBuffer.size < MIN_ENROLLMENT_AUDIO_SAMPLES) {
-            val percent = (enrollmentAudioBuffer.size * 100f / MIN_ENROLLMENT_AUDIO_SAMPLES)
-                .toInt().coerceIn(0, 99)
-            onStatus("الميكروفون يلتقط صوتك — تجميع العينة $percent٪. استمر في الكلام بشكل طبيعي.")
-            return
+        var sample: FloatArray? = null
+        var progress: Int? = null
+        synchronized(enrollmentBufferLock) {
+            enrollmentAudioBuffer.ensureCapacity(enrollmentAudioBuffer.size + frame.size)
+            frame.forEach { enrollmentAudioBuffer.add(it) }
+            if (enrollmentAudioBuffer.size >= MIN_ENROLLMENT_AUDIO_SAMPLES && !enrollmentExtractionPending) {
+                sample = FloatArray(MIN_ENROLLMENT_AUDIO_SAMPLES) { enrollmentAudioBuffer[it] }
+                enrollmentAudioBuffer.subList(0, MIN_ENROLLMENT_AUDIO_SAMPLES).clear()
+                enrollmentExtractionPending = true
+            } else if (!enrollmentExtractionPending) {
+                progress = (enrollmentAudioBuffer.size * 100f / MIN_ENROLLMENT_AUDIO_SAMPLES)
+                    .toInt().coerceIn(0, 99)
+            }
         }
 
-        val sample = FloatArray(MIN_ENROLLMENT_AUDIO_SAMPLES) { enrollmentAudioBuffer[it] }
+        val now = System.currentTimeMillis()
+        if (progress != null && now - lastEnrollmentProgressAt >= 250L) {
+            lastEnrollmentProgressAt = now
+            onStatus("الميكروفون يلتقط صوتك — تجميع العينة $progress٪. استمر في الكلام بشكل طبيعي.")
+        }
+        val readySample = sample ?: return
+        onStatus("اكتملت مدة العينة — جارٍ تحليل بصمة صوتك، استمر في التحدث.")
+        try {
+            executor.execute {
+                try {
+                    processEnrollmentSample(readySample)
+                } finally {
+                    synchronized(enrollmentBufferLock) {
+                        enrollmentExtractionPending = false
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            synchronized(enrollmentBufferLock) {
+                enrollmentExtractionPending = false
+            }
+            onStatus("تعذر بدء تحليل عينة الصوت: ${error.message ?: "خطأ"}")
+        }
+    }
+
+    private fun processEnrollmentSample(sample: FloatArray) {
+        if (!running.get() || !enrollmentMode) return
         val vector = extractSpeakerVector(
             sample,
             MIN_ENROLLMENT_SPEAKER_FRAMES,
@@ -211,15 +247,10 @@ class VoiceDistressEngine(
         if (!running.get() || !enrollmentMode) return
 
         if (vector == null) {
-            // Slide the window by one second and try again with fresh speech.
-            repeat(minOf(SAMPLE_RATE.toInt(), enrollmentAudioBuffer.size)) {
-                enrollmentAudioBuffer.removeAt(0)
-            }
-            showHint("الصوت وصل للميكروفون. أحتاج كلامًا أوضح قليلًا؛ قرّب الهاتف وتحدث بصوتك الطبيعي.")
+            showHint("تم التقاط الصوت، لكن لم تكن العينة واضحة بما يكفي لاستخراج البصمة. تحدث بوضوح وبصوتك الطبيعي.")
             return
         }
 
-        enrollmentAudioBuffer.clear()
         if (enrollmentVectors.size < VoiceBiometricStore.MIN_ENROLLMENT_UTTERANCES) {
             enrollmentVectors.add(vector)
             onStatus(
