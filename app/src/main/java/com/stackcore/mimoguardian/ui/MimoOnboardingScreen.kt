@@ -22,19 +22,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-private val Bg = Color(0xFF05070B)
-private val Card = Color(0xFF111A25)
-private val Glow = Color(0xFF00E5F0)
-private val WhiteText = Color(0xFFF3F8FC)
-private val MutedText = Color(0xFF9AAABA)
-private val Good = Color(0xFF39D6A0)
-private val Warn = Color(0xFFFFC66D)
+private val Bg = Color(0xFFF3F7F4)
+private val Card = Color(0xFFFFFFFF)
+private val Glow = Color(0xFF168477)
+private val WhiteText = Color(0xFF173B35)
+private val MutedText = Color(0xFF71837D)
+private val Good = Color(0xFF168477)
+private val Warn = Color(0xFFB7791F)
 
 @Composable
 fun MimoOnboardingScreen(
     initialStage: Int, savedName: String, savedEmail: String,
     permissionsReady: Boolean, bluetoothReady: Boolean, locationReady: Boolean,
-    voiceEnrolled: Boolean, voiceStatus: String,
+    voiceEnrolled: Boolean, voiceListening: Boolean, voiceStatus: String,
     onSaveProfile: (String, String) -> Unit, onPrepareDevices: () -> Unit,
     onStartVoiceEnrollment: () -> Unit, onSkipVoice: () -> Unit, onFinish: () -> Unit
 ) {
@@ -59,11 +59,11 @@ fun MimoOnboardingScreen(
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
         ) {
             Box(Modifier.size(82.dp).clip(RoundedCornerShape(25.dp)).background(Brush.linearGradient(listOf(Color(0xFF153746), Card))), contentAlignment = Alignment.Center) {
-                Text(".m", color = Glow, fontSize = 40.sp, fontWeight = FontWeight.Black)
+                Text("M", color = Color.White, fontSize = 39.sp, fontWeight = FontWeight.Black)
             }
             Spacer(Modifier.height(9.dp))
-            Text("MIMO", color = WhiteText, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp)
-            Text("PERSONAL SAFETY • CONNECTED", color = Glow, fontSize = 9.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+            Text("MIMO GUARDIAN", color = WhiteText, fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = (-.6).sp)
+            Text("الحماية الشخصية الذكية", color = MutedText, fontSize = 11.sp, letterSpacing = .5.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(27.dp))
             AnimatedContent(stage, label = "setup") { s ->
                 when (s) {
@@ -93,9 +93,30 @@ fun MimoOnboardingScreen(
                         Text("♫", color = Glow, fontSize = 48.sp)
                         Text(if (started) "تحدث بصوتك الطبيعي، واستمر في كل عينة 4-5 ثوانٍ" else "اضغط بدء التسجيل ثم اقرأ أربع جمل مختلفة، كل جملة 4-5 ثوانٍ.", color = WhiteText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Text(voiceStatus.ifBlank { "سيتم حفظ قالب البصمة مشفرًا على هذا الهاتف." }, color = Glow, fontSize = 11.sp, textAlign = TextAlign.Center)
+                        if (voiceListening) {
+                            Surface(
+                                color = Color(0xFFE2F2EC),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(Modifier.size(10.dp).clip(CircleShape).background(Good))
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("الميكروفون يستمع الآن", color = Color(0xFF146B49), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text("تحدث الآن — تتم معالجة الصوت محليًا على الهاتف", color = Color(0xFF4F7865), fontSize = 10.sp)
+                                    }
+                                }
+                            }
+                        } else if (started && !voiceEnrolled) {
+                            Text("بانتظار بدء التقاط الصوت… تأكد من السماح باستخدام الميكروفون.", color = Warn, fontSize = 10.sp, textAlign = TextAlign.Center)
+                        }
                         if (started) LinearProgressIndicator(
                             progress = { ((Regex("(\\d)/4").find(voiceStatus)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f) / 4f).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape), color = Glow, trackColor = Color(0xFF293746)
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape), color = Glow, trackColor = Color(0xFFDCE8E2)
                         )
                         val canRetry = listOf("تعذر", "فشل", "تعطلت", "لم يتم منح").any { voiceStatus.contains(it) }
                         ActionButton(if (started && !canRetry) "التسجيل جارٍ…" else if (canRetry) "إعادة محاولة التسجيل" else "بدء تسجيل البصمة", { started = true; onStartVoiceEnrollment() }, !started || canRetry)
@@ -112,7 +133,7 @@ fun MimoOnboardingScreen(
             Spacer(Modifier.height(22.dp))
             if (stage >= 0) {
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    repeat(4) { i -> Box(Modifier.width(if (i == stage) 25.dp else 7.dp).height(5.dp).clip(CircleShape).background(if (i <= stage) Glow else Color(0xFF263342))) }
+                    repeat(4) { i -> Box(Modifier.width(if (i == stage) 25.dp else 7.dp).height(5.dp).clip(CircleShape).background(if (i <= stage) Glow else Color(0xFFDCE8E2))) }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(if (stage == 3) "اكتمل الإعداد" else "الخطوة ${stage + 1} من 4", color = MutedText, fontSize = 10.sp)
@@ -123,7 +144,7 @@ fun MimoOnboardingScreen(
 
 @Composable
 private fun Panel(title: String, subtitle: String, body: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Brush.verticalGradient(listOf(Color(0xFF182432), Card))).padding(21.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF8FBF9)))).padding(21.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(title, color = WhiteText, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
         Text(subtitle, color = MutedText, fontSize = 11.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
         body()
@@ -131,11 +152,11 @@ private fun Panel(title: String, subtitle: String, body: @Composable ColumnScope
 }
 @Composable
 private fun Field(value: String, onChange: (String) -> Unit, label: String) {
-    OutlinedTextField(value, onChange, modifier = Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = OutlinedTextFieldDefaults.colors(focusedTextColor = WhiteText, unfocusedTextColor = WhiteText, focusedBorderColor = Glow, unfocusedBorderColor = Color(0xFF344252), cursorColor = Glow, focusedLabelColor = Glow, unfocusedLabelColor = MutedText))
+    OutlinedTextField(value, onChange, modifier = Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = OutlinedTextFieldDefaults.colors(focusedTextColor = WhiteText, unfocusedTextColor = WhiteText, focusedBorderColor = Glow, unfocusedBorderColor = Color(0xFFD5E2DC), cursorColor = Glow, focusedLabelColor = Glow, unfocusedLabelColor = MutedText))
 }
 @Composable
 private fun ReadyRow(label: String, ready: Boolean) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF0B121B)).padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFFF3F7F4)).padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = WhiteText, fontSize = 11.sp, modifier = Modifier.weight(1f))
         Text(if (ready) "جاهز ✓" else "يحتاج إعداد", color = if (ready) Good else Warn, fontSize = 10.sp, fontWeight = FontWeight.Bold)
     }
