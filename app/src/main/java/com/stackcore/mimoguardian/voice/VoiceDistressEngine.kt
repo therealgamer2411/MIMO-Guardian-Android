@@ -34,6 +34,8 @@ class VoiceDistressEngine(
     private val enrollmentVectors = mutableListOf<FloatArray>()
     // Enrollment consumes the microphone PCM stream directly; it never depends on ASR transcripts.
     private val enrollmentAudioBuffer = ArrayList<Float>()
+    private var enrollmentVoicedSamples = 0
+    private var enrollmentVoicedFrames = 0
     private val enrollmentBufferLock = Any()
     @Volatile private var enrollmentExtractionPending = false
     @Volatile private var lastEnrollmentProgressAt = 0L
@@ -58,6 +60,8 @@ class VoiceDistressEngine(
         enrollmentVectors.clear()
         synchronized(enrollmentBufferLock) {
             enrollmentAudioBuffer.clear()
+            enrollmentVoicedSamples = 0
+            enrollmentVoicedFrames = 0
             enrollmentExtractionPending = false
         }
 
@@ -218,23 +222,55 @@ class VoiceDistressEngine(
      */
     private fun collectEnrollmentAudioFrame(frame: FloatArray, executor: ExecutorService) {
         if (!running.get() || !enrollmentMode || frame.isEmpty()) return
+
+        // A fixed-duration PCM window is not proof that the user spoke. Ignore
+        // near-silence/noise and require a minimum amount of voiced audio before
+        // scheduling speaker-vector extraction.
+        var sumSquares = 0.0
+        var peak = 0f
+        frame.forEach { value ->
+            sumSquares += value.toDouble() * value.toDouble()
+            peak = maxOf(peak, kotlin.math.abs(value))
+        }
+        val rms = sqrt((sumSquares / frame.size).toFloat())
+        val voiced = rms >= MIN_ENROLLMENT_VOICE_RMS && peak >= MIN_ENROLLMENT_VOICE_PEAK
+
         var sample: FloatArray? = null
         var progress: Int? = null
+        var rejectedSilentWindow = false
         synchronized(enrollmentBufferLock) {
-            // Do not accumulate minutes of stale PCM while the speaker model is
-            // extracting the previous sample. Start the next sample only after it
-            // has been accepted/rejected, keeping every utterance time-bounded.
+            // Do not accumulate stale PCM while native speaker extraction is running.
             if (enrollmentExtractionPending) return
+
             enrollmentAudioBuffer.ensureCapacity(enrollmentAudioBuffer.size + frame.size)
             frame.forEach { enrollmentAudioBuffer.add(it) }
+            if (voiced) {
+                enrollmentVoicedSamples += frame.size
+                enrollmentVoicedFrames++
+            }
+
             if (enrollmentAudioBuffer.size >= MIN_ENROLLMENT_AUDIO_SAMPLES) {
-                sample = FloatArray(MIN_ENROLLMENT_AUDIO_SAMPLES) { enrollmentAudioBuffer[it] }
-                enrollmentAudioBuffer.subList(0, MIN_ENROLLMENT_AUDIO_SAMPLES).clear()
-                enrollmentExtractionPending = true
-            } else if (!enrollmentExtractionPending) {
+                if (enrollmentVoicedSamples >= MIN_ENROLLMENT_VOICED_SAMPLES &&
+                    enrollmentVoicedFrames >= MIN_ENROLLMENT_VOICED_FRAMES
+                ) {
+                    sample = FloatArray(MIN_ENROLLMENT_AUDIO_SAMPLES) { enrollmentAudioBuffer[it] }
+                    enrollmentExtractionPending = true
+                } else {
+                    // Discard a silence/noise-only window instead of calling it a sample.
+                    enrollmentAudioBuffer.clear()
+                    enrollmentVoicedSamples = 0
+                    enrollmentVoicedFrames = 0
+                    rejectedSilentWindow = true
+                }
+            } else {
                 progress = (enrollmentAudioBuffer.size * 100f / MIN_ENROLLMENT_AUDIO_SAMPLES)
                     .toInt().coerceIn(0, 99)
             }
+        }
+
+        if (rejectedSilentWindow) {
+            showHint("لم أسمع كلامًا واضحًا بعد. تحدث بصوتك الطبيعي لعدة ثوانٍ حتى تُحتسب العينة.")
+            return
         }
 
         val now = System.currentTimeMillis()
@@ -243,7 +279,7 @@ class VoiceDistressEngine(
             onStatus("الميكروفون يلتقط صوتك — تجميع العينة $progress٪. استمر في الكلام بشكل طبيعي.")
         }
         val readySample = sample ?: return
-        onStatus("اكتملت مدة العينة — جارٍ تحليل بصمة صوتك، استمر في التحدث.")
+        onStatus("تم التقاط كلام كافٍ — جارٍ تحليل بصمة صوتك.")
         try {
             executor.execute {
                 try {
@@ -251,12 +287,18 @@ class VoiceDistressEngine(
                 } finally {
                     synchronized(enrollmentBufferLock) {
                         enrollmentExtractionPending = false
+                        enrollmentAudioBuffer.clear()
+                        enrollmentVoicedSamples = 0
+                        enrollmentVoicedFrames = 0
                     }
                 }
             }
         } catch (error: Exception) {
             synchronized(enrollmentBufferLock) {
                 enrollmentExtractionPending = false
+                enrollmentAudioBuffer.clear()
+                enrollmentVoicedSamples = 0
+                enrollmentVoicedFrames = 0
             }
             onStatus("تعذر بدء تحليل عينة الصوت: ${error.message ?: "خطأ"}")
         }
@@ -355,7 +397,12 @@ class VoiceDistressEngine(
     companion object {
         private const val SAMPLE_RATE = 16_000f
         private const val MIN_DISTRESS_AUDIO_SAMPLES = 8_000
-        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 48_000
+        // Four seconds of capture, including at least one second of real voiced audio.
+        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 64_000
+        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 16_000
+        private const val MIN_ENROLLMENT_VOICED_FRAMES = 8
+        private const val MIN_ENROLLMENT_VOICE_RMS = 0.010f
+        private const val MIN_ENROLLMENT_VOICE_PEAK = 0.025f
         private const val MIN_VECTOR_SIZE = 64
         private const val MIN_VECTOR_ENERGY = 1e-10
         private const val MIN_DISTRESS_SPEAKER_FRAMES = 50
