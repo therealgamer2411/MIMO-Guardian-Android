@@ -86,6 +86,7 @@ private fun GuardianApplicationUi() {
     var showProfile by remember { mutableStateOf(false) }
     var showDemo by remember { mutableStateOf(false) }
     var showMedic by remember { mutableStateOf(false) }
+    var activeSosId by remember { mutableStateOf<String?>(null) }
     var voiceEnabled by remember { mutableStateOf(false) }
     var voiceListening by remember { mutableStateOf(false) }
     var voicePartial by remember { mutableStateOf("") }
@@ -152,7 +153,20 @@ private fun GuardianApplicationUi() {
         val localOriginId = com.stackcore.mimoguardian.security.EmergencyEnvelopeAuthenticator(com.stackcore.mimoguardian.security.GuardianCrypto()).localOriginId()
         while (true) {
             recentHistory = runCatching { repository.recentHistory(30) }.getOrDefault(recentHistory)
-            hasActiveLocalIncident = runCatching { repository.activeForOrigin(localOriginId, System.currentTimeMillis()).any { it.status.name == "ACTIVE" } }.getOrDefault(hasActiveLocalIncident)
+            val activePackets = runCatching {
+                repository.activeForOrigin(localOriginId, System.currentTimeMillis())
+            }.getOrDefault(emptyList())
+            val newestActivePacket = activePackets.maxByOrNull { it.createdAtEpochMs }
+            activeSosId = newestActivePacket?.sosId
+            hasActiveLocalIncident = activePackets.isNotEmpty()
+            if (newestActivePacket != null) {
+                val medicalPrefs = context.getSharedPreferences("mimo_medical_assistant", android.content.Context.MODE_PRIVATE)
+                val alreadyPrompted = medicalPrefs.getString("last_prompted_sos_id", null)
+                if (alreadyPrompted != newestActivePacket.sosId) {
+                    medicalPrefs.edit().putString("last_prompted_sos_id", newestActivePacket.sosId).apply()
+                    showMedic = true
+                }
+            }
             bluetoothEnabled = adapterEnabled()
             setupPermissionsGranted = GuardianPermissionPolicy.missing(
                 context,
@@ -198,7 +212,7 @@ private fun GuardianApplicationUi() {
     }
 
     if (showContacts) TrustedContactsDialog(onDismiss = { showContacts = false })
-    if (showMedic) FirstAidAssistantDialog(onDismiss = { showMedic = false })
+    if (showMedic) FirstAidAssistantDialog(onDismiss = { showMedic = false }, sosId = activeSosId)
 
     if (showProfile) {
         AlertDialog(
@@ -304,7 +318,6 @@ private fun GuardianApplicationUi() {
                         val missing = GuardianPermissionPolicy.missing(context, required)
                         if (missing.isEmpty()) {
                             ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
-                            showMedic = true
                         } else manualSosLauncher.launch(missing.toTypedArray())
                     },
                     onToggleFall = {

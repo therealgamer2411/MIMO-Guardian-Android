@@ -2,42 +2,126 @@ package com.stackcore.mimoguardian.ui
 
 import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.stackcore.mimoguardian.medical.MedicalPrompt
+import com.stackcore.mimoguardian.medical.MedicalSessionStore
+import com.stackcore.mimoguardian.medical.MedicalTranscriptEntry
+import com.stackcore.mimoguardian.medical.OfflineMedicalDialogueEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @Composable
-fun FirstAidAssistantDialog(onDismiss: () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+fun FirstAidAssistantDialog(
+    onDismiss: () -> Unit,
+    sosId: String? = null
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val store = remember { MedicalSessionStore(context) }
+    val dialogue = remember { OfflineMedicalDialogueEngine() }
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
+    var sessionId by remember { mutableStateOf<String?>(null) }
+    var entries by remember { mutableStateOf<List<MedicalTranscriptEntry>>(emptyList()) }
+    var prompt by remember { mutableStateOf<MedicalPrompt?>(null) }
+    var input by remember { mutableStateOf("") }
+    var reportMode by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
 
     DisposableEffect(context) {
-        lateinit var engine: TextToSpeech
-        engine = TextToSpeech(context) { status ->
+        lateinit var engineTts: TextToSpeech
+        engineTts = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val languageResult = engine.setLanguage(Locale("ar", "EG"))
-                ttsReady = languageResult != TextToSpeech.LANG_MISSING_DATA &&
-                    languageResult != TextToSpeech.LANG_NOT_SUPPORTED
+                val result = engineTts.setLanguage(Locale("ar", "EG"))
+                ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
+                    result != TextToSpeech.LANG_NOT_SUPPORTED
             }
         }
-        tts = engine
+        tts = engineTts
         onDispose {
-            engine.stop()
-            engine.shutdown()
+            engineTts.stop()
+            engineTts.shutdown()
             tts = null
             ttsReady = false
         }
     }
 
+    LaunchedEffect(Unit) {
+        val session = withContext(Dispatchers.IO) { store.start(sosId) }
+        sessionId = session.id
+        val first = dialogue.start()
+        val saved = withContext(Dispatchers.IO) {
+            store.append(session.id, "ASSISTANT", first.text, "SESSION_OPENED")
+        }
+        entries = listOf(saved)
+        prompt = first
+        if (ttsReady) tts?.speak(first.text, TextToSpeech.QUEUE_FLUSH, null, "mimo-medical-start")
+    }
+
+    fun closeSession() {
+        val id = sessionId
+        if (id == null) {
+            onDismiss()
+        } else {
+            scope.launch {
+                saving = true
+                withContext(Dispatchers.IO) { store.finish(id) }
+                saving = false
+                onDismiss()
+            }
+        }
+    }
+
+    fun sendMessage(message: String) {
+        val clean = message.trim()
+        val id = sessionId ?: return
+        if (clean.isBlank() || saving) return
+        input = ""
+        scope.launch {
+            saving = true
+            val userEntry = withContext(Dispatchers.IO) {
+                store.append(id, "PATIENT", clean, "PATIENT_RESPONSE")
+            }
+            entries = entries + userEntry
+            val next = dialogue.answer(clean)
+            val assistantEntry = withContext(Dispatchers.IO) {
+                store.append(
+                    id,
+                    "ASSISTANT",
+                    next.text,
+                    if (next.urgent) "URGENT_GUIDANCE" else "GUIDANCE"
+                )
+            }
+            entries = entries + assistantEntry
+            prompt = next
+            saving = false
+            if (ttsReady) tts?.speak(
+                next.text,
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                "mimo-medical-" + entries.size
+            )
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { closeSession() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
@@ -45,64 +129,162 @@ fun FirstAidAssistantDialog(onDismiss: () -> Unit) {
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.surface,
+            color = MaterialTheme.colorScheme.background,
             shape = MaterialTheme.shapes.extraLarge
         ) {
-            Column(Modifier.fillMaxSize().padding(18.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(
+                Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("MIMO AI Medic", style = MaterialTheme.typography.titleLarge)
-                        Text("مساعد إسعافات أولية محلي — يعمل دون إنترنت", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "MIMO Emergency Companion",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "مساعد الطوارئ المحلي",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
-                    TextButton(onClick = onDismiss) { Text("إغلاق") }
+                    TextButton(onClick = { reportMode = !reportMode }) {
+                        Text(if (reportMode) "المحادثة" else "تقرير الطبيب")
+                    }
+                    TextButton(onClick = { closeSession() }, enabled = !saving) { Text("إنهاء") }
                 }
-                Spacer(Modifier.height(12.dp))
-                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.large) {
+
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
                     Text(
-                        "تم إلغاء المتحدث السحابي والميكروفون. لا يحتاج هذا المساعد إلى اتصال إنترنت أو صلاحية تسجيل الصوت.",
+                        "يُحفظ نص المحادثة مشفرًا على هذا الهاتف لمساعدة فريق الطوارئ عند وصوله. لا تُرسل هذه المحادثة إلى Make ولا تغيّر رسالة الاستغاثة.",
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
-                Spacer(Modifier.height(12.dp))
-                OfflineFirstAid(tts = tts, ttsReady = ttsReady)
-                Spacer(Modifier.height(8.dp))
+
+                if (reportMode) {
+                    Column(Modifier.weight(1f).fillMaxWidth()) {
+                        Text(
+                            "السجل الطبي المحلي",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "هذا سجل لما قاله المصاب وما قدمه المساعد، وليس تشخيصًا طبيًا.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(entries) { entry ->
+                                val time = remember(entry.timestampEpochMs) {
+                                    SimpleDateFormat("HH:mm:ss", Locale("ar"))
+                                        .format(Date(entry.timestampEpochMs))
+                                }
+                                ElevatedCard {
+                                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                        Text(
+                                            when (entry.speaker) {
+                                                "PATIENT" -> "المصاب • $time"
+                                                "ASSISTANT" -> "MIMO • $time"
+                                                else -> "النظام • $time"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(entry.text, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        items(entries) { entry ->
+                            val patient = entry.speaker == "PATIENT"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = if (patient) Arrangement.End else Arrangement.Start
+                            ) {
+                                Surface(
+                                    color = if (patient) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier.fillMaxWidth(0.90f)
+                                ) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text(
+                                            if (patient) "أنت" else "MIMO",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(entry.text, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    prompt?.let { current ->
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            current.options.chunked(2).forEach { group ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    group.forEach { option ->
+                                        OutlinedButton(
+                                            onClick = { sendMessage(option) },
+                                            enabled = !saving && sessionId != null,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(option, textAlign = TextAlign.Center)
+                                        }
+                                    }
+                                    if (group.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = input,
+                            onValueChange = { input = it.take(500) },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("اكتب ما تشعر به...") },
+                            enabled = !saving && sessionId != null,
+                            maxLines = 3,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        Button(
+                            onClick = { sendMessage(input) },
+                            enabled = input.isNotBlank() && !saving && sessionId != null,
+                            modifier = Modifier.height(54.dp)
+                        ) { Text(if (saving) "..." else "إرسال") }
+                    }
+                }
+
                 Text(
-                    "إرشادات عامة وليست تشخيصًا طبيًا. أرسل SOS واطلب الإسعاف المحلي فورًا؛ لا تنتظر رد المساعد.",
-                    style = MaterialTheme.typography.bodySmall
+                    "إرشاد أولي محافظ وليس تشخيصًا. لا تنتظر المساعد عند وجود خطر عاجل؛ استمر في مسار الاستغاثة واطلب الطوارئ.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
     }
 }
-
-@Composable
-private fun OfflineFirstAid(tts: TextToSpeech?, ttsReady: Boolean) {
-    val steps = listOf(
-        "تأكد أولًا من أن المكان آمن لك وللمصاب، ولا تعرض نفسك للخطر.",
-        "إذا كان المصاب لا يستجيب أو لا يتنفس بصورة طبيعية، اطلب الإسعاف فورًا وابدأ الإنعاش القلبي الرئوي إذا كنت مدربًا أو اتبع تعليمات موظف الطوارئ.",
-        "في حالة النزيف الشديد، اضغط مباشرة وباستمرار على موضع النزيف بقطعة قماش نظيفة. لا تنزع جسمًا مغروسًا في الجرح.",
-        "لا تحرك المصاب عند الاشتباه بإصابة في الرأس أو الرقبة أو الظهر، إلا إذا كان المكان غير آمن.",
-        "إذا كان المصاب يتنفس لكنه فاقد الوعي، راقب التنفس باستمرار ولا تعطِه طعامًا أو شرابًا.",
-        "ابقَ مع المصاب، وشارك موقعك مع خدمات الطوارئ وشخص موثوق."
-    )
-    Column(
-        Modifier.fillMaxWidth().heightIn(max = 680.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("إرشادات محلية تعمل دون إنترنت", style = MaterialTheme.typography.titleMedium)
-        steps.forEachIndexed { index, step ->
-            ElevatedCard {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("الخطوة ${index + 1}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    Text(step)
-                    TextButton(
-                        enabled = ttsReady && tts != null,
-                        onClick = { tts?.speak(step, TextToSpeech.QUEUE_FLUSH, null, "aid-$index") }
-                    ) { Text(if (ttsReady) "استمع للإرشاد" else "تهيئة الصوت المحلي…") }
-                }
-            }
-        }
-    }
-}
-
