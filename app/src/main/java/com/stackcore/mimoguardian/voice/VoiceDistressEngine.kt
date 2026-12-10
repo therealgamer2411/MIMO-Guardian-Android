@@ -221,9 +221,13 @@ class VoiceDistressEngine(
         var sample: FloatArray? = null
         var progress: Int? = null
         synchronized(enrollmentBufferLock) {
+            // Do not accumulate minutes of stale PCM while the speaker model is
+            // extracting the previous sample. Start the next sample only after it
+            // has been accepted/rejected, keeping every utterance time-bounded.
+            if (enrollmentExtractionPending) return
             enrollmentAudioBuffer.ensureCapacity(enrollmentAudioBuffer.size + frame.size)
             frame.forEach { enrollmentAudioBuffer.add(it) }
-            if (enrollmentAudioBuffer.size >= MIN_ENROLLMENT_AUDIO_SAMPLES && !enrollmentExtractionPending) {
+            if (enrollmentAudioBuffer.size >= MIN_ENROLLMENT_AUDIO_SAMPLES) {
                 sample = FloatArray(MIN_ENROLLMENT_AUDIO_SAMPLES) { enrollmentAudioBuffer[it] }
                 enrollmentAudioBuffer.subList(0, MIN_ENROLLMENT_AUDIO_SAMPLES).clear()
                 enrollmentExtractionPending = true
