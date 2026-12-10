@@ -353,24 +353,40 @@ class VoiceDistressEngine(
         if (audio.size < minimumAudioSamples) return null
         val speechModel = speakerSpeechModel ?: return null
         val speaker = speakerModel ?: return null
-        val recognizer = runCatching { Recognizer(speechModel, SAMPLE_RATE, speaker) }.getOrNull() ?: return null
+        val recognizer = runCatching { Recognizer(speechModel, SAMPLE_RATE, speaker) }.getOrNull() ?: run {
+            showHint("تعذر إنشاء مستخرج بصمة المتحدث؛ تحقق من ملفات نموذج Vosk.")
+            return null
+        }
         return try {
+            // Vosk may expose the speaker vector on a completed segment or only when
+            // the stream is finalized. Inspect both outputs instead of assuming the
+            // final JSON is the only place where the embedding exists.
             recognizer.acceptWaveForm(audio, audio.size)
-            val finalJson = recognizer.getFinalResult()
-            val result = JSONObject(finalJson)
-            val frameCount = result.optInt("spk_frames", 0)
-            if (frameCount < minimumFrames) return null
-            val values = result.optJSONArray("spk") ?: return null
-            if (values.length() < MIN_VECTOR_SIZE) return null
-            val vector = FloatArray(values.length()) {
-                values.optDouble(it, Double.NaN).toFloat()
+            val segmentJson = runCatching { recognizer.getResult() }.getOrNull()
+            val finalJson = runCatching { recognizer.getFinalResult() }.getOrNull()
+            val candidates = listOfNotNull(segmentJson, finalJson).mapNotNull { json ->
+                runCatching {
+                    val result = JSONObject(json)
+                    val values = result.optJSONArray("spk") ?: return@runCatching null
+                    val frameCount = result.optInt("spk_frames", -1)
+                    if (values.length() < MIN_VECTOR_SIZE) return@runCatching null
+                    // Some Vosk builds omit spk_frames while still returning a valid vector.
+                    if (frameCount >= 0 && frameCount < minimumFrames) return@runCatching null
+                    val vector = FloatArray(values.length()) {
+                        values.optDouble(it, Double.NaN).toFloat()
+                    }
+                    if (vector.any { !it.isFinite() }) return@runCatching null
+                    val energy = vector.sumOf { (it * it).toDouble() }
+                    if (!energy.isFinite() || energy < MIN_VECTOR_ENERGY) return@runCatching null
+                    vector
+                }.getOrNull()
             }
-            if (vector.any { !it.isFinite() }) return null
-            val energy = vector.sumOf { (it * it).toDouble() }
-            if (!energy.isFinite() || energy < MIN_VECTOR_ENERGY) return null
-            vector
+            candidates.firstOrNull() ?: run {
+                showHint("محرك Vosk لم يُرجع متجه متحدث صالحًا. تحقق من توافق نموذج اللغة مع نموذج المتحدث، ثم أعد التسجيل.")
+                null
+            }
         } catch (error: Exception) {
-            showHint("تعذر استخراج بصمة الصوت من المقطع: ${error.message ?: "خطأ"}")
+            showHint("فشل محرك بصمة المتحدث: ${error.javaClass.simpleName}: ${error.message ?: "خطأ غير معروف"}")
             null
         } finally {
             runCatching { recognizer.close() }
@@ -403,10 +419,10 @@ class VoiceDistressEngine(
     companion object {
         private const val SAMPLE_RATE = 16_000f
         private const val MIN_DISTRESS_AUDIO_SAMPLES = 8_000
-        // One enrollment sample: 4 seconds total, requiring at least 1 second of voiced audio.
-        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 64_000
-        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 16_000
-        private const val MIN_ENROLLMENT_VOICED_FRAMES = 5
+        // Capture a longer clean window: 6 seconds total, requiring at least 2 seconds of voiced audio.
+        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 96_000
+        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 32_000
+        private const val MIN_ENROLLMENT_VOICED_FRAMES = 8
         private const val MIN_ENROLLMENT_VOICE_RMS = 0.010f
         private const val MIN_ENROLLMENT_VOICE_PEAK = 0.025f
         private const val MIN_VECTOR_SIZE = 64
