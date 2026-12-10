@@ -242,6 +242,7 @@ private fun GuardianApplicationUi() {
                     bluetoothReady = bluetoothEnabled,
                     locationReady = locationEnabled,
                     voiceEnrolled = voiceEnrolled,
+                    voiceListening = voiceListening,
                     voiceStatus = serviceStatus,
                     onSaveProfile = { name, email ->
                         profileStore.save(name, email)
