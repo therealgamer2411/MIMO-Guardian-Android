@@ -89,9 +89,9 @@ fun MimoOnboardingScreen(
                         TextButton(onClick = { stage = 2 }) { Text("المتابعة دون بعض الصلاحيات", color = MutedText) }
                         Text("سيطلب Android موافقتك قبل منح الصلاحيات أو تشغيل البلوتوث. يمكنك المتابعة، لكن ميزات الاتصال أو تحديد الموقع قد لا تعمل.", color = MutedText, fontSize = 10.sp, textAlign = TextAlign.Center)
                     }
-                    2 -> Panel("تسجيل بصمة صوتك", "نحتاج أربع عينات واضحة لصوت صاحب الحساب. اقرأ كل جملة لمدة 4-5 ثوانٍ حتى تتكون بصمة مستقرة.") {
+                    2 -> Panel("تسجيل بصمة صوتك", "نحتاج أربع عينات لصوت صاحب الحساب. تحدث بشكل طبيعي بجمل متتابعة؛ التطبيق يجمع المقاطع القصيرة تلقائيًا ولا يشترط أن تكون كل جملة طويلة.") {
                         Text("♫", color = Glow, fontSize = 48.sp)
-                        Text(if (started) "تحدث بصوتك الطبيعي، واستمر في كل عينة 4-5 ثوانٍ" else "اضغط بدء التسجيل ثم اقرأ أربع جمل مختلفة، كل جملة 4-5 ثوانٍ.", color = WhiteText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(if (started) "تحدث بصوتك الطبيعي — نجمع المقاطع تلقائيًا" else "اضغط بدء التسجيل وتحدث بشكل طبيعي. قل عدة جمل متتابعة وسنخبرك عند قبول كل عينة.", color = WhiteText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Text(voiceStatus.ifBlank { "سيتم حفظ قالب البصمة مشفرًا على هذا الهاتف." }, color = Glow, fontSize = 11.sp, textAlign = TextAlign.Center)
                         if (voiceListening) {
                             Surface(

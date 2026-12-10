@@ -158,7 +158,7 @@ class VoiceDistressEngine(
                 enrollmentAudioChunks.add(audio.copyOf())
                 enrollmentAudioSamples += audio.size
                 if (enrollmentAudioSamples < MIN_ENROLLMENT_AUDIO_SAMPLES) {
-                    onStatus("التقطت صوتك — جاري تجميع العينة (${(enrollmentAudioSamples * 100 / SAMPLE_RATE / 10).coerceAtMost(99)}%). استمر في الكلام بشكل طبيعي.")
+                    onStatus("التقطت صوتك — جاري تجميع العينة (${(enrollmentAudioSamples * 100f / MIN_ENROLLMENT_AUDIO_SAMPLES).toInt().coerceIn(0, 99)}%). استمر في الكلام بشكل طبيعي.")
                     return
                 }
 
