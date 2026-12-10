@@ -131,15 +131,9 @@ fun FirstAidAssistantDialog(
                 System.currentTimeMillis() - activityAt >= VOICE_STABILITY_WINDOW_MS
             ) {
                 lastActivityAt = activityAt
-                runCatching {
-                    val entry = withContext(Dispatchers.IO) {
-                        store.append(id, "NEARBY_VOICE", recognized, "UNVERIFIED_SPEECH_TO_TEXT")
-                    }
-                    entries = entries + entry
-                    pendingVoiceText = recognized
-                }.onFailure { error ->
-                    storageError = error.localizedMessage ?: "تعذر حفظ النص المتعرف عليه"
-                }
+                // Keep nearby speech only in transient UI state until the patient confirms it.
+                // Rejected or unrelated ambient speech must never enter the encrypted medical journal.
+                pendingVoiceText = recognized.take(500)
             } else if (activityAt > lastActivityAt && recognized.isNotBlank()) {
                 // Keep waiting while speech is still changing; only commit a stable phrase.
             }
