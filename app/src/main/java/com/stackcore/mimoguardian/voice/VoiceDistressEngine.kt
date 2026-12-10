@@ -207,6 +207,7 @@ class VoiceDistressEngine(
                         .onFailure {
                             onStatus("فشل حفظ بصمة الصوت: ${it.message ?: "خطأ"}")
                         }
+                }
             }
             return
         }
