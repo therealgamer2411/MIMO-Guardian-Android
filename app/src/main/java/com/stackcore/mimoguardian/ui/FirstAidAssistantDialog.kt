@@ -20,6 +20,7 @@ import com.stackcore.mimoguardian.medical.MedicalSessionStore
 import com.stackcore.mimoguardian.medical.MedicalTranscriptEntry
 import com.stackcore.mimoguardian.medical.OfflineMedicalDialogueEngine
 import com.stackcore.mimoguardian.mesh.GuardianMeshService
+import com.stackcore.mimoguardian.voice.TransientVoiceTranscript
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -119,11 +120,12 @@ fun FirstAidAssistantDialog(
             GuardianMeshService.RUNTIME_PREFS,
             android.content.Context.MODE_PRIVATE
         )
-        var lastActivityAt = runtime.getLong(GuardianMeshService.KEY_VOICE_LAST_ACTIVITY, 0L)
+        var lastActivityAt = TransientVoiceTranscript.snapshot().updatedAtEpochMs
         while (true) {
             voiceListening = runtime.getBoolean(GuardianMeshService.KEY_VOICE_LISTENING, false)
-            val activityAt = runtime.getLong(GuardianMeshService.KEY_VOICE_LAST_ACTIVITY, 0L)
-            val recognized = runtime.getString(GuardianMeshService.KEY_VOICE_PARTIAL, "").orEmpty().trim()
+            val voiceSnapshot = TransientVoiceTranscript.snapshot()
+            val activityAt = voiceSnapshot.updatedAtEpochMs
+            val recognized = voiceSnapshot.text.trim()
             if (
                 voiceListening &&
                 activityAt > lastActivityAt &&
