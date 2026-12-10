@@ -40,6 +40,14 @@ class OfflineMedicalDialogueEngineTest {
     }
 
     @Test
+    fun uncertainSafetyAnswerDoesNotTellPatientToMove() {
+        val engine = OfflineMedicalDialogueEngine()
+        engine.start()
+        val response = engine.answer("مش متأكد")
+        assertTrue(response.text.contains("لا تخاطر بالحركة"))
+    }
+
+    @Test
     fun freeTextBreathingSignalIsRecognized() {
         val engine = OfflineMedicalDialogueEngine()
         engine.start()

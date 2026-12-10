@@ -133,7 +133,6 @@ private fun GuardianApplicationUi() {
     val manualSosLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         if (grants.values.all { it }) {
             ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_MANUAL_SOS))
-            showMedic = true
         } else serviceStatus = "لم تُمنح كل صلاحيات إرسال الاستغاثة"
     }
     val voicePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->

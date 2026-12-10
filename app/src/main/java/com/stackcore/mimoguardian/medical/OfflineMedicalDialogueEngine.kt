@@ -52,9 +52,9 @@ class OfflineMedicalDialogueEngine {
             )
         }
 
+        val unsure = containsAny(answer, "مش متأكد", "مش عارف", "لا أعرف", "غير متأكد")
         val yes = isYes(answer)
-        val no = isNo(answer)
-        val unsure = !yes && !no
+        val no = !unsure && isNo(answer)
 
         return when (question) {
             MedicalQuestion.SAFE_LOCATION -> {
@@ -146,7 +146,7 @@ class OfflineMedicalDialogueEngine {
     }
 
     private fun isYes(value: String) = containsAny(value, "نعم", "أيوه", "ايوه", "اه", "أه", "تمام", "موجود")
-    private fun isNo(value: String) = containsAny(value, "لا", "لأ", "مش", "مفيش", "غير موجود", "مش متأكد", "لا أعرف")
+    private fun isNo(value: String) = containsAny(value, "لا", "لأ", "مفيش", "غير موجود", "مش قادر")
 
     private fun findUrgentSignal(value: String): String? = when {
         containsAny(value, "مش قادر اتنفس", "مش قادر أتنفس", "ضيق نفس", "صعوبة التنفس", "اختناق") ->
