@@ -292,9 +292,11 @@ private fun GuardianApplicationUi() {
                         }
                     },
                     onStartVoiceEnrollment = {
+                        val action = if (voiceListening) GuardianMeshService.ACTION_FINISH_VOICE_ENROLLMENT
+                            else GuardianMeshService.ACTION_ENROLL_VOICE
                         pendingVoiceAction = GuardianMeshService.ACTION_ENROLL_VOICE
                         if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-                            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENROLL_VOICE))
+                            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(action))
                         else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
                     },
                     onSkipVoice = {
