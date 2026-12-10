@@ -56,7 +56,8 @@ private val Gold = Color(0xFFF5C45D)
 private val Canvas = Color(0xFF050D20)
 private val Muted = Color(0xFFA7B8D0)
 private val Line = Color(0xFF1B3557)
-private val White = Color(0xFF0C1B35)
+private val White = Color(0xFFFFFFFF)
+private val SurfaceDark = Color(0xFF0C1B35)
 private val Danger = Color(0xFFFF435B)
 private val SoftBlue = Color(0xFF102B4A)
 private val SoftAmber = Color(0xFF382B18)
@@ -243,8 +244,8 @@ private fun GuardianApplicationUi() {
     }
 
     val scheme = darkColorScheme(
-        primary = Blue, onPrimary = White, secondary = Teal, onSecondary = White,
-        background = Canvas, onBackground = Ink, surface = White, onSurface = Ink,
+        primary = Blue, onPrimary = Color.White, secondary = Teal, onSecondary = Color.White,
+        background = Canvas, onBackground = Ink, surface = SurfaceDark, onSurface = Ink,
         error = Danger, outline = Line
     )
     MaterialTheme(colorScheme = scheme) {
@@ -575,7 +576,7 @@ private fun OnePageDashboard(
         }
 
         Surface(
-            color = White,
+            color = SurfaceDark,
             shape = RoundedCornerShape(20.dp),
             border = BorderStroke(1.dp, Line),
             modifier = Modifier.fillMaxWidth()
