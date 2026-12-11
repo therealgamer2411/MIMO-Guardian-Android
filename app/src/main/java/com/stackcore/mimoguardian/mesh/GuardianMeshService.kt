@@ -138,7 +138,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         )
         transport = NearbyMeshTransport(
             applicationContext,
-            "MIMO Guardian",
+            meshEndpointName(),
             this
         )
         runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, true).apply()
@@ -180,6 +180,20 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             }
         }
         restorePendingFallCountdown()
+    }
+
+    /**
+     * A stable, unique endpoint name prevents both peers from initiating the same
+     * Nearby Connections handshake simultaneously. The random suffix is local-only
+     * and is not used as an identity or security credential.
+     */
+    private fun meshEndpointName(): String {
+        val prefs = getSharedPreferences("guardian_mesh_identity", MODE_PRIVATE)
+        val suffix = prefs.getString("endpoint_suffix", null) ?: java.util.UUID.randomUUID()
+            .toString().replace("-", "").take(8).also {
+                prefs.edit().putString("endpoint_suffix", it).apply()
+            }
+        return "MIMO Guardian-$suffix"
     }
 
     private fun startFallMonitoring() {
