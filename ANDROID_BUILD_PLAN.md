@@ -1,43 +1,48 @@
-# MIMO Guardian Android
+# MIMO Guardian Android — حالة البناء والهندسة
 
-Independent Android-native Kotlin implementation. The original competition repository is separate and is not modified by this project.
+هذا المستودع هو تطبيق Android أصلي مستقل لمشروع MIMO Guardian، مبني باستخدام Kotlin وJetpack Compose. المرجع الوظيفي المحدث وحالة الميزات وحدودها موثقان في [الشرح التقني الشامل](docs/PROJECT_OVERVIEW_AR.md).
 
-## Implemented foundation
+## الأساس البرمجي الحالي
 
-- Kotlin + Jetpack Compose application shell.
-- Room database, DAO and transactional repository for durable emergency records.
-- Room migration for persisted signed-envelope bytes.
-- Versioned emergency packet with stable SOS ID, expiry, hop budget, revisioned state and sequenced location.
-- Merge rules prevent stale location and stale status revisions from overwriting newer state.
-- Terminal status updates remain relayable until expiry/hop budget.
-- Android Keystore EC signing and RSA-OAEP/AES-256-GCM recipient-encryption primitives.
-- Signed envelope binds origin ID to SHA-256 public-key fingerprint.
-- Mutable hop count is excluded from the origin signature so relays can increment it without impersonating the origin; expiry and max-hop policy remain in the signed incident content.
-- Versioned JSON codec with packet and envelope size bounds.
-- Google Nearby Connections P2P Cluster adapter, bounded to 12 concurrent/pending peers.
-- Application-level store-and-forward router, duplicate suppression, persistent outgoing frames and replay on peer connection.
-- User-initiated connected-device foreground service and Arabic informational relay notifications.
-- Runtime permission policy and Bluetooth/Wi-Fi radio preflight; radios are not enabled programmatically.
-- Unit tests for first receipt, duplicate suppression, location ordering, expiry, terminal status revisions and hop increment.
+- Kotlin + Jetpack Compose وMaterial 3.
+- Room لتخزين البلاغات وحالة التمرير محليًا.
+- مسارات مستقلة للاستغاثة اليدوية، والسقوط المحتمل، والاستغاثة الصوتية.
+- Moonshine Arabic Tiny Streaming للتعرف المحلي على الكلام.
+- Google Nearby Connections مع استراتيجية P2P Cluster.
+- طبقة توجيه تطبيقية لتخزين البلاغات وإعادة تمريرها ومنع التكرار.
+- مكونات توقيع والتحقق من مغلفات البلاغات، ومفاتيح/بصمات جهات الاتصال.
+- خدمة Android أمامية لتشغيل الاتصال والمراقبة التي يفعّلها المستخدم.
+- اختبارات وحدة للمنطق الأساسي.
 
-## Security boundaries still open
+## حدود تقنية يجب الحفاظ على وضوحها
 
-- A valid self-signature proves integrity and key continuity, not real-world identity. Verified contact/key enrollment, trust decisions and revocation are not implemented.
-- Recipient encryption primitives exist, but key exchange, contact directory, and end-to-end recipient selection are not integrated.
-- The current relay hop count is mutable routing metadata. Deduplication and expiry reduce loops, but a malicious relay could rewrite hop count; a cryptographic per-hop proof chain is a future hardening item.
-- Rate limiting, abuse reporting and bounded database retention require further hardening before broad deployment.
+- Google Nearby Connections ليست معيار Bluetooth SIG Mesh.
+- وجود منطق ترحيل متعدد القفزات واختبار محاكاة لا يثبت نجاحه بين هواتف فعلية.
+- محرك الاستغاثة الصوتية في التطبيق الرئيسي Moonshine-only؛ لا يستخدم Vosk أو نموذج متحدث ولا ينفذ تحققًا من بصمة صاحب الهاتف.
+- مجلد `vosk-lab/` تجربة تشخيصية مستقلة ولا يدخل في APK الأساسي.
+- مكونات التشفير لا تعني أن تدفق التشفير الطرفي للمستلمين مكتمل ما لم يتم دمج تبادل المفاتيح واختباره.
+- توقيع المفتاح يثبت سلامة الرسالة وارتباطها بمفتاح، ولا يثبت الهوية المدنية.
+- اكتشاف السقوط استدلالي ويحتاج معايرة وقياسًا ميدانيًا.
 
-## Remaining milestones
+## البناء والتحقق
 
-1. Complete contact identity enrollment, key trust and revocation.
-2. Add authenticated recipient-key exchange and encrypted emergency detail workflow.
-3. Add emergency creation flow and live location updates with precise permission handling.
-4. Port Guardian detection logic from the original JavaScript implementation with parity fixtures.
-5. Add sensor collection, calibration, false-positive handling and battery-aware operation.
-6. Harden relay abuse controls, per-hop proof, queue retention and ACK/retry behavior.
-7. Validate foreground-service behavior and multi-hop propagation across several physical Android devices.
-8. Run battery, thermal, radio-loss, offline and force-stop tests.
+يتطلب المشروع JDK 17 وGradle 8.9. أوامر البناء:
 
-## Build and verification
+```bash
+gradle --no-daemon :app:assembleDebug
+gradle --no-daemon :app:testDebugUnitTest
+```
 
-CI uses JDK 17 and Gradle 8.9 to run `assembleDebug` and `testDebugUnitTest`, then uploads a debug APK artifact. A debug APK is not a signed production release. No real-world rescue or medical reliability claim is made.
+يُجلب نموذج Moonshine أثناء بناء APK إذا لم يكن متاحًا في cache، ثم تُضمّن أصوله داخل التطبيق. ينفذ GitHub Actions بناء APK الأساسي واختبارات الوحدة. مشروع Vosk Lab لا يُبنى تلقائيًا؛ يمكن اختياره يدويًا من workflow_dispatch.
+
+## أولويات ما قبل تجربة ميدانية
+
+1. اختبار الاستغاثة اليدوية والصوتية والسقوط على أجهزة فعلية.
+2. اختبار Bluetooth-only وWi-Fi-assisted واكتشاف الأجهزة.
+3. إثبات التمرير A→B→C على ثلاثة هواتف فعلية.
+4. قياس الإنذارات الخاطئة ودقة Moonshine على لهجات وبيئات ضوضاء ممثلة.
+5. اختبار الخدمة الأمامية والبطارية وإعادة التشغيل وقيود الشركات المصنعة.
+6. استكمال تجربة جهات الاتصال الموثوقة وتشفير تفاصيل المستلمين.
+7. مراجعة الخصوصية والأمان ومحتوى الإسعافات الأولية.
+
+لا يعتبر Debug APK إصدارًا موقعًا للنشر. ولا يوصى بتشغيل بلاغات طوارئ حقيقية أو ربط الخدمة بجهات إنقاذ قبل موافقات واختبارات واعتمادات مناسبة.
