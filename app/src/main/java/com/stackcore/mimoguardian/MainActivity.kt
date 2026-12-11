@@ -781,8 +781,7 @@ private fun HeroEmergencyCard(protected: Boolean, onSos: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(2.dp))
-            Text("المساعدة،
-في متناولك.", color = Color.White, fontSize = 30.sp, lineHeight = 37.sp, fontWeight = FontWeight.Black)
+            Text("المساعدة،\nفي متناولك.", color = Color.White, fontSize = 30.sp, lineHeight = 37.sp, fontWeight = FontWeight.Black)
             Text(
                 if (protected) "توجد وسائل حماية مفعّلة على هاتفك. يمكنك طلب المساعدة فورًا أو مراجعة حالتها." else "فعّل وسائل الحماية واحتفظ بزر الاستغاثة جاهزًا عند الحاجة.",
                 color = Color(0xFFD4E9DE), fontSize = 12.sp, lineHeight = 20.sp
