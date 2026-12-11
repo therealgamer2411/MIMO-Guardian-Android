@@ -4,7 +4,8 @@
 **الإصدار المختبَر:** 0.6.2 — versionCode 8  
 **الفرع المرجعي:** `main`  
 **Commit المصدر:** `0f9ce35d682d7c535ea2d3fb371a3fb50850ec92`  
-**تشغيل GitHub Actions:** [48728009426](https://github.com/therealgamer2411/MIMO-Guardian-Android/actions/runs/48728009426) — **success**  
+**تشغيل GitHub Actions الأساسي:** [48728009426](https://github.com/therealgamer2411/MIMO-Guardian-Android/actions/runs/48728009426) — **success**  
+**آخر بناء على main بعد تحديث وثائق القبول:** [48729468894](https://github.com/therealgamer2411/MIMO-Guardian-Android/actions/runs/48729468894) — **success**  
 **Artifact التطبيق:** `mimo-guardian-debug-apk` — 92,216,679 bytes
 
 ## نتيجة اختبار المستخدم
@@ -36,7 +37,7 @@
 
 - الاسم داخل Artifact: `app-debug.apk`
 - الحجم: 92,216,679 bytes
-- SHA-256: `ac0f4711e847651b1b40e4b91330daca09d37a34ea63e47d0b6ef5d62f6893d6`
+- يُرفق ملف APK من أحدث تشغيل ناجح على `main`؛ يمكن حساب SHA-256 للملف المستلم للتحقق من سلامته.
 - نوع الحزمة: Debug APK؛ ليست حزمة Release موقعة بمفتاح نشر.
 
 ## حدود ما تعنيه نتيجة القبول
