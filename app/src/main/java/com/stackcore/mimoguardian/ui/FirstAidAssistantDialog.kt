@@ -161,6 +161,14 @@ fun FirstAidAssistantDialog(
             finishAssessment("هذه حالة طارئة. اطلب الإسعاف فورًا ولا تؤخر طلب المساعدة. إذا توقف التنفس وكان هناك شخص مدرب فليتبع تعليمات الطوارئ.")
             return
         }
+        if (question.key == "استمرار النزيف" && isPositive) {
+            finishAssessment("النزيف مستمر رغم الضغط. اطلب الإسعاف فورًا واستمر في الضغط المباشر على موضع النزيف بقطعة قماش نظيفة. لا ترفع القماش لفحص الجرح.")
+            return
+        }
+        if ((question.key == "أعراض إصابة الرأس" || question.key == "تنميل أو ضعف") && isPositive) {
+            finishAssessment("ظهرت علامة تستدعي تقييمًا طبيًا عاجلًا. اطلب الإسعاف فورًا، ولا تحرك الرأس أو الرقبة أو الظهر إذا كانت الإصابة محتملة.")
+            return
+        }
 
         val response = when (question.key) {
             "وعي واستجابة" -> if (isNegative) "إذا كنت لا تستطيع الاستجابة بوضوح، لا تحاول الحركة. طلب الاستغاثة مستمر." else "حسنًا، سأطرح أسئلة قصيرة."
@@ -173,8 +181,17 @@ fun FirstAidAssistantDialog(
 
         val followUp = when (question.key) {
             "نزيف شديد" -> if (isPositive) MedicQuestion("أين يوجد النزيف؟ صف مكانه بكلمات بسيطة.", "مكان النزيف", true) else null
+            "مكان النزيف" -> MedicQuestion("هل النزيف ما زال مستمرًا؟", "استمرار النزيف")
             "ألم شديد" -> if (isPositive) MedicQuestion("أين تشعر بالألم تحديدًا؟", "مكان الألم", true) else null
+            "مكان الألم" -> when {
+                listOf("راس", "الرأس", "جمجمه", "الجمجمه").any { normalized.contains(it) } ->
+                    MedicQuestion("هل حدث قيء أو دوخة شديدة أو تشوش بعد إصابة الرأس؟", "أعراض إصابة الرأس")
+                listOf("رقبه", "الرقبه", "ظهر", "الظهر", "عمود فقري").any { normalized.contains(it) } ->
+                    MedicQuestion("هل يوجد تنميل أو ضعف في الذراعين أو الساقين؟", "تنميل أو ضعف")
+                else -> null
+            }
             "القدرة على الحركة" -> if (isNegative) MedicQuestion("أي جزء لا تستطيع تحريكه؟", "موضع ضعف الحركة", true) else null
+            "موضع ضعف الحركة" -> MedicQuestion("هل يوجد تنميل أو فقدان إحساس في الجزء المصاب؟", "تنميل أو ضعف")
             "أعراض أخرى" -> if (isPositive) MedicQuestion("صف الإصابة أو الأعراض الأخرى بكلمات بسيطة.", "تفاصيل الأعراض", true) else null
             else -> null
         }
