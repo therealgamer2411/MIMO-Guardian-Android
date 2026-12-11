@@ -23,19 +23,10 @@ class VoiceModelInstaller(context: Context) {
             val moonshineDirectory = File(moonshineRoot, "stt-ar-2")
             installMoonshineFiles(moonshineDirectory, onProgress)
 
-            // Vosk speaker assets are optional. Arabic distress recognition uses Moonshine;
-            // biometric matching may enrich a report when legacy assets are already present.
-            val speakerSpeechDirectory = findDirectory(File(root, "vosk-speaker-ar")) {
-                File(it, "am/final.mdl").isFile && File(it, "conf").isDirectory
-            }
-            val speakerDirectory = findDirectory(File(root, "speaker")) {
-                File(it, "final.ext.raw").isFile && File(it, "mfcc.conf").isFile
-            }
-
             InstalledModels(
                 moonshineModelRootPath = moonshineRoot.absolutePath,
-                speakerSpeechModelPath = speakerSpeechDirectory?.absolutePath,
-                speakerModelPath = speakerDirectory?.absolutePath
+                speakerSpeechModelPath = null,
+                speakerModelPath = null
             )
         }
 
@@ -76,54 +67,6 @@ class VoiceModelInstaller(context: Context) {
             staging.deleteRecursively()
             throw error
         }
-    }
-
-    private fun extractBundledArchive(
-        assetName: String,
-        destination: File,
-        isComplete: (File) -> Boolean
-    ) {
-        val staging = File(root, destination.name + ".staging")
-        staging.deleteRecursively()
-        check(staging.mkdirs() || staging.isDirectory) { "تعذر تجهيز ملفات نموذج الصوت" }
-        try {
-            appContext.assets.open(assetName).use { input ->
-                ZipInputStream(input.buffered()).use { zip ->
-                    while (true) {
-                        val entry = zip.nextEntry ?: break
-                        val output = File(staging, entry.name)
-                        val base = staging.canonicalFile
-                        val resolved = output.canonicalFile
-                        check(resolved.path == base.path || resolved.path.startsWith(base.path + File.separator)) {
-                            "ملف نموذج يحتوي على مسار غير آمن"
-                        }
-                        if (entry.isDirectory) {
-                            check(output.mkdirs() || output.isDirectory)
-                        } else {
-                            output.parentFile?.let { parent ->
-                                check(parent.mkdirs() || parent.isDirectory)
-                            }
-                            FileOutputStream(output).use { zip.copyTo(it) }
-                        }
-                        zip.closeEntry()
-                    }
-                }
-            }
-            check(findDirectory(staging, isComplete) != null) {
-                "الأرشيف المضمّن لا يحتوي على ملفات النموذج المطلوبة"
-            }
-            destination.deleteRecursively()
-            check(staging.renameTo(destination)) { "تعذر تثبيت نموذج الصوت محليًا" }
-        } catch (error: Exception) {
-            staging.deleteRecursively()
-            throw error
-        }
-    }
-
-    private fun findDirectory(root: File, predicate: (File) -> Boolean): File? {
-        if (!root.exists()) return null
-        if (predicate(root)) return root
-        return root.walkTopDown().firstOrNull { it.isDirectory && predicate(it) }
     }
 
     data class InstalledModels(
