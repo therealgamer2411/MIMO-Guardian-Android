@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
+    inputs:
+      build_vosk_lab:
+        description: "Build the isolated Vosk diagnostic app (not part of MIMO Guardian)"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: android-build-${{ github.ref }}
@@ -46,7 +52,9 @@ jobs:
           name: mimo-guardian-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
   vosk-lab:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_vosk_lab == true
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
