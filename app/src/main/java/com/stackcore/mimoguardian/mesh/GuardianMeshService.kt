@@ -406,8 +406,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             ).maxByOrNull { it.revision }
             // The Medic can finish its short interview before the SOS publication coroutine commits.
             // Wait briefly for that same alert rather than losing the assessment or creating a second SOS.
-            repeat(30) {
-                if (packet != null) return@repeat
+            for (attempt in 0 until 30) {
+                if (packet != null) break
                 delay(1_000L)
                 packet = activeIncident ?: repository.activeForOrigin(
                     authenticator.localOriginId(), System.currentTimeMillis()
