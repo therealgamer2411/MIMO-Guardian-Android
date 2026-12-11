@@ -4,7 +4,7 @@
 
 MIMO Guardian تطبيق Android أصلي مبني باستخدام Kotlin وJetpack Compose. يهدف إلى توفير أكثر من مسار مستقل لطلب المساعدة، مع حفظ البلاغ محليًا ومحاولة تمريره إلى الأجهزة القريبة، ثم إلى خدمة الإبلاغ السحابية عند توافر الإنترنت.
 
-[الشرح التقني الكامل بالعربية](docs/PROJECT_OVERVIEW_AR.md) · [الموجز التنفيذي](docs/MINISTER_BRIEF_AR.md) · [خطة اختبار الأجهزة](docs/DEVICE_VALIDATION_PLAN.md) · [حالة المستودع وأدلة البناء](docs/REPOSITORY_STATUS_AR.md) · [سياسة محركات الصوت](docs/VOICE_MODEL_POLICY_AR.md)
+[الشرح التقني الكامل بالعربية](docs/PROJECT_OVERVIEW_AR.md) · [الموجز التنفيذي](docs/MINISTER_BRIEF_AR.md) · [خطة اختبار الأجهزة](docs/DEVICE_VALIDATION_PLAN.md) · [حالة المستودع وأدلة البناء](docs/REPOSITORY_STATUS_AR.md) · [سياسة محركات الصوت](docs/VOICE_MODEL_POLICY_AR.md) · [سجل الاختبار الناجح](docs/USER_ACCEPTANCE_TEST_AR.md)
 
 [![Android build](https://github.com/therealgamer2411/MIMO-Guardian-Android/actions/workflows/android-build.yml/badge.svg?branch=main)](https://github.com/therealgamer2411/MIMO-Guardian-Android/actions/workflows/android-build.yml)
 
