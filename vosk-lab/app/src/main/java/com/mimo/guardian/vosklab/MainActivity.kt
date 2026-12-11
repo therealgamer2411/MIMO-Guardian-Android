@@ -20,8 +20,6 @@ import org.vosk.Recognizer
 import org.vosk.SpeakerModel
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Executors
 import kotlin.math.sqrt
 
@@ -40,7 +38,11 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
         }
         updateSampleCount()
-        setStatus("مختبر مستقل لاختبار استخراج spk من Vosk. ابدأ بتنزيل النموذجين، ثم سجّل أربع عينات صوتية.")
+        setStatus("النموذجان العربي وبصمة المتحدث مدمجان داخل التطبيق. جارٍ تهيئتهما تلقائيًا؛ لا يلزم تنزيل أي ملف على الهاتف.")
+        runTask("جارٍ تجهيز نماذج Vosk المضمنة داخل التطبيق...") {
+            ensureModels()
+            "تم تحميل نموذج التعرف على الكلام ونموذج بصمة المتحدث من ملفات التطبيق. لا حاجة للإنترنت أو تنزيل نماذج."
+        }
     }
 
     private fun buildScreen() {
@@ -64,9 +66,8 @@ class MainActivity : Activity() {
             setPadding(0, 12, 0, 20)
         }
         root.addView(subtitle, matchWrap())
-        root.addView(makeButton("1 • تنزيل نماذج Vosk", ::downloadModels), matchWrap())
-        root.addView(makeButton("2 • تسجيل عينة بصمة (كرر 4 مرات)", ::enrollSample), matchWrap())
-        root.addView(makeButton("3 • اختبار مطابقة الصوت", ::verifySample), matchWrap())
+        root.addView(makeButton("1 • تسجيل عينة بصمة (كرر 4 مرات)", ::enrollSample), matchWrap())
+        root.addView(makeButton("2 • اختبار مطابقة الصوت", ::verifySample), matchWrap())
         root.addView(makeButton("مسح عينات البصمة", ::clearSamples), matchWrap())
         sampleCount = TextView(this).apply {
             textSize = 14f
@@ -90,11 +91,6 @@ class MainActivity : Activity() {
         text = label
         isAllCaps = false
         setOnClickListener { action() }
-    }
-
-    private fun downloadModels() = runTask("جارٍ تنزيل نماذج Vosk...") {
-        ensureModels()
-        "اكتمل تنزيل وفك ضغط النموذج العربي ونموذج المتحدث. يمكنك بدء التسجيل."
     }
 
     private fun enrollSample() {
@@ -142,7 +138,7 @@ class MainActivity : Activity() {
     private fun hasMicPermission(): Boolean {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 100)
-        setStatus("امنح إذن الميكروفون ثم أعد المحاولة.")
+        setStatus("امنح إذن الميكروفون ثم أعد المحاولة. نماذج Vosk موجودة بالفعل داخل التطبيق.")
         return false
     }
 
@@ -160,66 +156,29 @@ class MainActivity : Activity() {
     private fun ensureModels() {
         if (speechModel != null && speakerModel != null) return
         val root = File(filesDir, "vosk_models").apply { mkdirs() }
-        val speechZip = File(root, "arabic.zip")
-        val speakerZip = File(root, "speaker.zip")
         val speechDir = File(root, "arabic")
         val speakerDir = File(root, "speaker")
-
-        if (findModelDirectory(speechDir) == null) {
-            download("https://alphacephei.com/vosk/models/vosk-model-small-ar-tn-0.1-linto.zip", speechZip)
-            extractZip(speechZip, speechDir)
-        }
-        if (findSpeakerDirectory(speakerDir) == null) {
-            download("https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip", speakerZip)
-            extractZip(speakerZip, speakerDir)
-        }
-
-        val actualSpeech = findModelDirectory(speechDir) ?: error("لم نعثر على am/final.mdl داخل النموذج العربي.")
-        val actualSpeaker = findSpeakerDirectory(speakerDir) ?: error("نموذج المتحدث غير مكتمل: يلزم final.ext.raw و mfcc.conf و mean.vec و transform.mat.")
+        if (findModelDirectory(speechDir) == null) copyAssetTree("vosk_models/arabic", speechDir)
+        if (findSpeakerDirectory(speakerDir) == null) copyAssetTree("vosk_models/speaker", speakerDir)
+        val actualSpeech = findModelDirectory(speechDir)
+            ?: error("النموذج العربي المضمن غير مكتمل داخل APK: لم نعثر على am/final.mdl.")
+        val actualSpeaker = findSpeakerDirectory(speakerDir)
+            ?: error("نموذج المتحدث المضمن غير مكتمل داخل APK: يلزم final.ext.raw و mfcc.conf و mean.vec و transform.mat.")
         speechModel = Model(actualSpeech.absolutePath)
         speakerModel = SpeakerModel(actualSpeaker.absolutePath)
     }
 
-    private fun download(address: String, destination: File) {
-        if (destination.isFile && destination.length() > 1_000_000L) return
-        destination.parentFile?.mkdirs()
-        val connection = (URL(address).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 30_000
-            readTimeout = 240_000
-            instanceFollowRedirects = true
-        }
-        try {
-            connection.connect()
-            check(connection.responseCode in 200..299) { "فشل تنزيل النموذج: HTTP ${connection.responseCode}" }
-            connection.inputStream.use { input ->
+    private fun copyAssetTree(assetPath: String, destination: File) {
+        val children = assets.list(assetPath) ?: emptyArray()
+        if (children.isEmpty()) {
+            destination.parentFile?.mkdirs()
+            assets.open(assetPath).use { input ->
                 FileOutputStream(destination).buffered().use { output -> input.copyTo(output) }
             }
-            check(destination.length() > 1_000_000L) { "ملف النموذج الذي تم تنزيله أصغر من المتوقع." }
-        } finally {
-            connection.disconnect()
+            return
         }
-    }
-
-    private fun extractZip(archive: File, destination: File) {
-        destination.deleteRecursively()
         check(destination.mkdirs() || destination.isDirectory)
-        java.util.zip.ZipInputStream(archive.inputStream().buffered()).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                val out = File(destination, entry.name)
-                val base = destination.canonicalFile
-                val resolved = out.canonicalFile
-                check(resolved.path == base.path || resolved.path.startsWith(base.path + File.separator)) {
-                    "مسار غير آمن داخل أرشيف النموذج."
-                }
-                if (entry.isDirectory) out.mkdirs()
-                else {
-                    out.parentFile?.mkdirs()
-                    FileOutputStream(out).use { zip.copyTo(it) }
-                }
-                zip.closeEntry()
-            }
-        }
+        children.forEach { child -> copyAssetTree("$assetPath/$child", File(destination, child)) }
     }
 
     private fun findModelDirectory(root: File): File? =
