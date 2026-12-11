@@ -255,6 +255,22 @@ fun FirstAidAssistantDialog(
                                 }
                             ) { Text(if (listening) "جارٍ الاستماع..." else "أجب صوتيًا") }
                         }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = !completed,
+                                modifier = Modifier.weight(1f),
+                                onClick = { handleAnswer("نعم") }
+                            ) { Text("نعم") }
+                            OutlinedButton(
+                                enabled = !completed,
+                                modifier = Modifier.weight(1f),
+                                onClick = { handleAnswer("لا") }
+                            ) { Text("لا") }
+                        }
+                        TextButton(
+                            enabled = !completed,
+                            onClick = { handleAnswer("لا أستطيع الكلام أو الرد") }
+                        ) { Text("لا أستطيع الكلام أو الرد") }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
