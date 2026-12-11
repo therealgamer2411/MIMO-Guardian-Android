@@ -1,10 +1,12 @@
 package com.stackcore.mimoguardian.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -21,6 +23,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.stackcore.mimoguardian.GuardianApplication
 import com.stackcore.mimoguardian.data.TrustedContact
 import com.stackcore.mimoguardian.data.TrustContactResult
+import com.stackcore.mimoguardian.security.ContactPairingPayload
 import com.stackcore.mimoguardian.security.ContactPairingQrCodec
 import com.stackcore.mimoguardian.security.GuardianCrypto
 import kotlinx.coroutines.launch
@@ -32,16 +35,35 @@ fun TrustedContactsDialog(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var displayName by remember { mutableStateOf("MIMO Guardian") }
     var myQr by remember { mutableStateOf<String?>(null) }
-    var importText by remember { mutableStateOf("") }
-    var confirmFingerprint by remember { mutableStateOf("") }
-    var parsedName by remember { mutableStateOf<String?>(null) }
-    var parsedFingerprint by remember { mutableStateOf<String?>(null) }
+    var scannedContact by remember { mutableStateOf<ContactPairingPayload?>(null) }
+    var comparedCode by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var contacts by remember { mutableStateOf<List<TrustedContact>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
 
     fun refresh() {
         scope.launch { contacts = app.trustedContactRepository.trustedContacts() }
+    }
+    fun scanContact() {
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .build()
+        GmsBarcodeScanning.getClient(context, options).startScan()
+            .addOnSuccessListener { barcode ->
+                val raw = barcode.rawValue.orEmpty().trim()
+                try {
+                    require(raw.isNotBlank()) { "الرمز لا يحتوي على بيانات." }
+                    scannedContact = ContactPairingQrCodec.parse(raw)
+                    comparedCode = false
+                    message = "قارن رمز التحقق الظاهر هنا بالرمز الموجود على هاتف الشخص الآخر."
+                } catch (error: Exception) {
+                    scannedContact = null
+                    message = error.message ?: "تعذر قراءة رمز الاقتران."
+                }
+            }
+            .addOnFailureListener { error ->
+                message = error.localizedMessage ?: "تعذر فتح ماسح QR. تأكد من تحديث خدمات Google Play."
+            }
     }
     LaunchedEffect(Unit) { refresh() }
 
@@ -53,10 +75,20 @@ fun TrustedContactsDialog(onDismiss: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("هوية هذا الهاتف")
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
+                    Text(
+                        "مهم: شبكة الأجهزة القريبة لا تحتاج QR. شغّل الشبكة على الهاتفين وسيكتشف كل هاتف الآخر تلقائيًا. رمز QR اختياري لإضافة هوية موثوقة فقط.",
+                        modifier = Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                Text("1. اعرض رمز هذا الهاتف", style = MaterialTheme.typography.titleSmall)
                 OutlinedTextField(
-                    value = displayName, onValueChange = { displayName = it.take(48) },
-                    label = { Text("اسم الجهاز") }, singleLine = true,
+                    value = displayName,
+                    onValueChange = { displayName = it.take(48) },
+                    label = { Text("اسم الهاتف") },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Button(
@@ -65,134 +97,116 @@ fun TrustedContactsDialog(onDismiss: () -> Unit) {
                         busy = true
                         scope.launch {
                             try {
-                                val key = GuardianCrypto().signingPublicKey()
-                                myQr = ContactPairingQrCodec.create(displayName, key)
-                                message = "اعرض رمز QR للطرف الآخر، ثم قارنا بصمة المفتاح عبر وسيلة مستقلة."
-                            } catch (e: Exception) {
-                                message = e.message ?: "تعذر إنشاء رمز الهوية"
-                            } finally { busy = false }
+                                myQr = ContactPairingQrCodec.create(displayName, GuardianCrypto().signingPublicKey())
+                                message = "اعرض الرمز على هاتفك ليتمكن الهاتف الآخر من مسحه."
+                            } catch (error: Exception) {
+                                message = error.localizedMessage ?: "تعذر إنشاء رمز الاقتران."
+                            } finally {
+                                busy = false
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("إنشاء رمز QR الخاص بي") }
+                ) { Text("إنشاء رمز هويتي") }
 
                 myQr?.let { raw ->
                     val bitmap = remember(raw) { makeQrBitmap(raw) }
-                    bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxWidth().height(220.dp)) }
-                    Text("بصمة هذا الهاتف: " + GuardianCryptoFingerprint(raw), style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = {
-                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("MIMO Guardian pairing", raw))
-                        message = "تم نسخ بيانات الاقتران."
-                    }, modifier = Modifier.fillMaxWidth()) { Text("نسخ بيانات QR") }
+                    bitmap?.let {
+                        Image(
+                            bitmap = it.asImageBitmap(),
+                            contentDescription = "رمز هوية MIMO Guardian",
+                            modifier = Modifier.fillMaxWidth().height(240.dp)
+                        )
+                    }
+                    Text("رمز التحقق: ${shortVerificationCode(ContactPairingQrCodec.parse(raw).fingerprint)}",
+                        style = MaterialTheme.typography.titleMedium)
+                    OutlinedButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("MIMO Guardian pairing", raw))
+                            message = "تم نسخ بيانات الاقتران. يمكنك مشاركتها إذا تعذر المسح."
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("نسخ بيانات الاقتران") }
+                    OutlinedButton(
+                        onClick = {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, raw)
+                            }
+                            context.startActivity(Intent.createChooser(send, "مشاركة هوية MIMO Guardian"))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("مشاركة بيانات الاقتران") }
                 }
 
                 HorizontalDivider()
-                Text("إضافة جهة اتصال")
-                Text("امسح رمز الطرف الآخر بأي قارئ QR وانسخ النص الناتج هنا. المسح وحده لا يمنح الثقة.")
-                OutlinedButton(
+                Text("2. أضف هاتفًا آخر", style = MaterialTheme.typography.titleSmall)
+                Button(
                     enabled = !busy,
-                    onClick = {
-                        val options = GmsBarcodeScannerOptions.Builder()
-                            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                            .build()
-                        GmsBarcodeScanning.getClient(context, options).startScan()
-                            .addOnSuccessListener { barcode ->
-                                val scanned = barcode.rawValue.orEmpty()
-                                if (scanned.isNotBlank()) {
-                                    importText = scanned
-                                    try {
-                                        val payload = ContactPairingQrCodec.parse(scanned.trim())
-                                        parsedName = payload.displayName
-                                        parsedFingerprint = payload.fingerprint
-                                        message = "تمت قراءة الرمز والتحقق من المفتاح. طابق البصمة مستقلًا قبل الاعتماد."
-                                    } catch (e: Exception) {
-                                        parsedName = null
-                                        parsedFingerprint = null
-                                        message = e.message ?: "الرمز المقروء غير صالح"
-                                    }
-                                } else {
-                                    message = "لم يحتوِ الرمز على بيانات قابلة للقراءة."
-                                }
-                            }
-                            .addOnFailureListener { error ->
-                                message = error.message ?: "تعذر تشغيل ماسح QR."
-                            }
-                    },
+                    onClick = { scanContact() },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("مسح QR بالكاميرا") }
-                OutlinedTextField(
-                    value = importText, onValueChange = {
-                        importText = it
-                        parsedName = null
-                        parsedFingerprint = null
-                    },
-                    label = { Text("بيانات QR") }, minLines = 2, modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedButton(
-                    enabled = importText.isNotBlank(),
-                    onClick = {
-                        try {
-                            val payload = ContactPairingQrCodec.parse(importText.trim())
-                            parsedName = payload.displayName
-                            parsedFingerprint = payload.fingerprint
-                            message = "تم التحقق من سلامة المفتاح. يجب مطابقة البصمة مع الطرف الآخر قبل الاعتماد."
-                        } catch (e: Exception) {
-                            parsedName = null
-                            parsedFingerprint = null
-                            message = e.message ?: "رمز QR غير صالح"
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("فحص بيانات QR") }
+                ) { Text("مسح رمز الهاتف الآخر بالكاميرا") }
 
-                parsedFingerprint?.let { fingerprint ->
-                    Text("الاسم: ${parsedName.orEmpty()}")
-                    Text("البصمة الكاملة:", style = MaterialTheme.typography.labelMedium)
-                    Text(fingerprint, style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(
-                        value = confirmFingerprint, onValueChange = { confirmFingerprint = it },
-                        label = { Text("أعد كتابة البصمة بعد مطابقتها مستقلًا") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        enabled = !busy && confirmFingerprint.isNotBlank(),
-                        onClick = {
-                            busy = true
-                            scope.launch {
-                                try {
-                                    val payload = ContactPairingQrCodec.parse(importText.trim())
-                                    when (val result = app.trustedContactRepository.trustFromPairing(
-                                        payload, confirmFingerprint, System.currentTimeMillis()
-                                    )) {
-                                        is TrustContactResult.Added -> message = "تم اعتماد جهة الاتصال."
-                                        is TrustContactResult.AlreadyTrusted -> message = "جهة الاتصال موثوقة بالفعل."
-                                        is TrustContactResult.Rejected -> message = result.reason
-                                    }
-                                    refresh()
-                                } catch (e: Exception) {
-                                    message = e.message ?: "تعذر اعتماد جهة الاتصال"
-                                } finally { busy = false }
+                scannedContact?.let { payload ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("اسم الهاتف: ${payload.displayName}", style = MaterialTheme.typography.titleSmall)
+                            Text("رمز التحقق: ${shortVerificationCode(payload.fingerprint)}",
+                                style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "تأكد أن الرمز المكوّن من 5 مجموعات متطابق على الهاتفين قبل الاعتماد.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                Checkbox(checked = comparedCode, onCheckedChange = { comparedCode = it })
+                                Text("قارنت الرمز على الهاتفين وهو متطابق", style = MaterialTheme.typography.bodySmall)
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("تأكيد البصمة واعتماد") }
+                            Button(
+                                enabled = comparedCode && !busy,
+                                onClick = {
+                                    busy = true
+                                    scope.launch {
+                                        try {
+                                            when (val result = app.trustedContactRepository.trustFromPairing(
+                                                payload,
+                                                payload.fingerprint,
+                                                System.currentTimeMillis()
+                                            )) {
+                                                is TrustContactResult.Added -> message = "تمت إضافة ${payload.displayName} كجهة موثوقة."
+                                                is TrustContactResult.AlreadyTrusted -> message = "هذا الهاتف موثوق بالفعل."
+                                                is TrustContactResult.Rejected -> message = result.reason
+                                            }
+                                            scannedContact = null
+                                            comparedCode = false
+                                            refresh()
+                                        } catch (error: Exception) {
+                                            message = error.localizedMessage ?: "تعذرت إضافة الهاتف."
+                                        } finally {
+                                            busy = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("تأكيد وإضافة الهاتف") }
+                        }
+                    }
                 }
 
                 message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 HorizontalDivider()
-                Text("الأجهزة الموثوقة")
-                if (contacts.isEmpty()) Text("لا توجد جهات اتصال موثوقة حتى الآن.")
+                Text("الهواتف الموثوقة", style = MaterialTheme.typography.titleSmall)
+                if (contacts.isEmpty()) Text("لا توجد هواتف موثوقة حتى الآن.", style = MaterialTheme.typography.bodySmall)
                 contacts.forEach { contact ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(contact.displayName, style = MaterialTheme.typography.titleSmall)
-                            Text(contact.fingerprint, style = MaterialTheme.typography.bodySmall)
+                            Text("رمز التحقق: ${shortVerificationCode(contact.fingerprint)}", style = MaterialTheme.typography.bodySmall)
                             TextButton(onClick = {
                                 scope.launch {
                                     app.trustedContactRepository.revoke(contact.fingerprint, System.currentTimeMillis())
                                     refresh()
-                                    message = "تم إلغاء الثقة بهذا المفتاح."
+                                    message = "تم إلغاء الثقة بهذا الهاتف."
                                 }
                             }) { Text("إلغاء الثقة") }
                         }
@@ -204,15 +218,16 @@ fun TrustedContactsDialog(onDismiss: () -> Unit) {
     )
 }
 
+private fun shortVerificationCode(fingerprint: String): String =
+    fingerprint.take(20).uppercase().chunked(4).joinToString(" ")
+
 private fun makeQrBitmap(value: String): Bitmap? = try {
-    val matrix = QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 720, 720)
-    Bitmap.createBitmap(720, 720, Bitmap.Config.ARGB_8888).also { bitmap ->
-        for (x in 0 until 720) for (y in 0 until 720) {
+    val matrix = QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, 900, 900)
+    Bitmap.createBitmap(900, 900, Bitmap.Config.ARGB_8888).also { bitmap ->
+        for (x in 0 until 900) for (y in 0 until 900) {
             bitmap.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
         }
     }
-} catch (_: Exception) { null }
-
-private fun GuardianCryptoFingerprint(qr: String): String = try {
-    ContactPairingQrCodec.parse(qr).fingerprint
-} catch (_: Exception) { "غير متاحة" }
+} catch (_: Exception) {
+    null
+}
