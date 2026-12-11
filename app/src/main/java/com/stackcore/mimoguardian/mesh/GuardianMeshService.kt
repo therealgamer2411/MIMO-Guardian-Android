@@ -77,6 +77,9 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             }
             ACTION_CANCEL_FALL -> cancelPendingFall()
             ACTION_MANUAL_SOS -> publishManualSos()
+            ACTION_MEDIC_ASSESSMENT -> submitMedicAssessment(intent.getStringExtra(EXTRA_MEDIC_ASSESSMENT).orEmpty())
+            ACTION_PAUSE_VOICE_FOR_MEDIC -> pauseVoiceForMedic()
+            ACTION_RESUME_VOICE_AFTER_MEDIC -> resumeVoiceAfterMedic()
             ACTION_RESOLVE_INCIDENT -> resolveActiveIncident()
             ACTION_DISABLE_FALL -> stopFallMonitoring()
             ACTION_ENROLL_VOICE -> startVoicePipeline(false)
@@ -368,6 +371,73 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                     .putBoolean(KEY_VOICE_LISTENING, false)
                     .apply()
                 updateServiceNotification("تعذر تجهيز الصوت المحلي: ${error.message ?: "خطأ غير معروف"}")
+            }
+        }
+    }
+
+    /** Temporarily yields the microphone to the on-device Medic interview without disabling the user's voice SOS preference. */
+    private fun pauseVoiceForMedic() {
+        voiceEngine?.stop()
+        voiceEngine = null
+        runtimePrefs().edit().putBoolean(KEY_VOICE_LISTENING, false).apply()
+        updateServiceNotification("المساعد الإسعافي المحلي يستخدم الميكروفون مؤقتًا؛ ستعود مراقبة الاستغاثة بعد إغلاقه.")
+    }
+
+    private fun resumeVoiceAfterMedic() {
+        if (runtimePrefs().getBoolean(KEY_VOICE_ENABLED, false) &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) {
+            startVoicePipeline(false)
+        }
+    }
+
+    /** Sends the local interview as a follow-up tied to the existing SOS ID; the initial alert is never delayed. */
+    private fun submitMedicAssessment(assessment: String) {
+        val cleanAssessment = assessment.trim().take(1_800)
+        if (cleanAssessment.isBlank()) return
+        runtimePrefs().edit().putString(KEY_PENDING_MEDIC_ASSESSMENT, cleanAssessment).apply()
+        serviceScope.launch {
+            if (!::router.isInitialized) startRelay()
+            incidentRestoreJob?.join()
+            val repository = (application as GuardianApplication).emergencyRepository
+            val authenticator = EmergencyEnvelopeAuthenticator(GuardianCrypto())
+            val packet = activeIncident ?: repository.activeForOrigin(
+                authenticator.localOriginId(), System.currentTimeMillis()
+            ).maxByOrNull { it.revision }
+            if (packet == null) {
+                updateServiceNotification("تم حفظ تقييم المصاب محليًا، لكن لم نعثر على بلاغ نشط لربطه به.")
+                return@launch
+            }
+            val profile = GuardianProfileStore(applicationContext).read()
+            if (profile.displayName.isBlank() || profile.email.isBlank()) {
+                updateServiceNotification("تم حفظ تقييم المصاب محليًا. أكمل بيانات ملف الطوارئ لإرسال التحديث.")
+                return@launch
+            }
+            val client = EmergencyDispatchClient()
+            val language = resources.configuration.locales[0]?.language ?: "ar"
+            var retryDelayMs = 15_000L
+            var attempt = 0
+            while (isActive) {
+                val result = client.send(
+                    packet = packet,
+                    profile = profile,
+                    language = language,
+                    summary = "On-device Moonshine patient interview update for SOS ${packet.sosId}.",
+                    patientAssessment = cleanAssessment
+                )
+                attempt++
+                if (result.accepted) {
+                    runtimePrefs().edit().remove(KEY_PENDING_MEDIC_ASSESSMENT).apply()
+                    updateServiceNotification("تم إرسال تحديث حالة المصاب وربطه بالبلاغ ${packet.sosId.take(8)}")
+                    return@launch
+                }
+                if (result.httpCode != null && result.httpCode in 400..499 && result.httpCode != 408 && result.httpCode != 429) {
+                    updateServiceNotification("حُفظ تقييم المصاب محليًا، لكن الخادم رفض تحديث الحالة: ${result.message}")
+                    return@launch
+                }
+                updateServiceNotification("تقييم المصاب محفوظ محليًا؛ إعادة محاولة إرساله بعد تعذر الاتصال (المحاولة $attempt).")
+                delay(retryDelayMs)
+                retryDelayMs = (retryDelayMs * 2).coerceAtMost(5 * 60_000L)
             }
         }
     }
@@ -817,6 +887,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         const val ACTION_DISABLE_FALL = "com.stackcore.mimoguardian.mesh.DISABLE_FALL"
         const val ACTION_CANCEL_FALL = "com.stackcore.mimoguardian.mesh.CANCEL_FALL"
         const val ACTION_MANUAL_SOS = "com.stackcore.mimoguardian.mesh.MANUAL_SOS"
+        const val ACTION_MEDIC_ASSESSMENT = "com.stackcore.mimoguardian.mesh.MEDIC_ASSESSMENT"
+        const val ACTION_PAUSE_VOICE_FOR_MEDIC = "com.stackcore.mimoguardian.mesh.PAUSE_VOICE_FOR_MEDIC"
+        const val ACTION_RESUME_VOICE_AFTER_MEDIC = "com.stackcore.mimoguardian.mesh.RESUME_VOICE_AFTER_MEDIC"
+        const val EXTRA_MEDIC_ASSESSMENT = "medic_assessment"
         const val ACTION_ENROLL_VOICE = "com.stackcore.mimoguardian.mesh.ENROLL_VOICE"
         const val ACTION_ENABLE_VOICE = "com.stackcore.mimoguardian.mesh.ENABLE_VOICE"
         const val ACTION_DISABLE_VOICE = "com.stackcore.mimoguardian.mesh.DISABLE_VOICE"
@@ -840,6 +914,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         private const val KEY_FALL_STILLNESS_MS = "fall_stillness_ms"
         const val KEY_PEER_COUNT = "peer_count"
         const val KEY_LAST_STATUS = "last_status"
+        private const val KEY_PENDING_MEDIC_ASSESSMENT = "pending_medic_assessment"
         private const val SERVICE_CHANNEL = "guardian_mesh_service"
         private const val EMERGENCY_CHANNEL = "guardian_emergency_alerts"
         private const val FALL_WARNING_CHANNEL = "mimo_fall_warning"
