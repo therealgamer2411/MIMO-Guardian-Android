@@ -8,7 +8,13 @@ MIMO Guardian تطبيق Android أصلي مبني باستخدام Kotlin وJet
 
 [![Android build](https://github.com/therealgamer2411/MIMO-Guardian-Android/actions/workflows/android-build.yml/badge.svg?branch=main)](https://github.com/therealgamer2411/MIMO-Guardian-Android/actions/workflows/android-build.yml)
 
-## حالة الإصدار والاختبار — 11 ديسمبر 2026\n\n**الإصدار 0.6.2 اجتاز اختبار المستخدم العملي:** أكد مالك المشروع بعد الاختبار على هاتفه أن جميع الوظائف التي اختبرها تعمل بنجاح. كما اكتمل GitHub Actions على commit `0f9ce35d682d7c535ea2d3fb371a3fb50850ec92` بنتيجة نجاح، بما في ذلك بناء APK واختبارات الوحدة. راجع [سجل الاختبار والقبول](docs/USER_ACCEPTANCE_TEST_AR.md).\n\nالـ APK المرفق من CI هو Debug APK للاختبار، وليس إصدار Release موقعًا للنشر العام.\n\n## الوظائف الموجودة في التطبيق
+## حالة الإصدار والاختبار — 11 ديسمبر 2026
+
+**الإصدار 0.6.2 اجتاز اختبار المستخدم العملي:** أكد مالك المشروع بعد الاختبار على هاتفه أن جميع الوظائف التي اختبرها تعمل بنجاح. كما اكتمل GitHub Actions على commit `0f9ce35d682d7c535ea2d3fb371a3fb50850ec92` بنتيجة نجاح، بما في ذلك بناء APK واختبارات الوحدة. راجع [سجل الاختبار والقبول](docs/USER_ACCEPTANCE_TEST_AR.md).
+
+الـ APK المرفق من CI هو Debug APK للاختبار، وليس إصدار Release موقعًا للنشر العام.
+
+## الوظائف الموجودة في التطبيق
 
 - واجهة Android عربية باتجاه RTL، بتصميم فاتح، وصفحات للرئيسية والحماية والشبكة والحساب.
 - إعداد أولي لملف الطوارئ والأذونات وحالة الموقع والاتصال.
