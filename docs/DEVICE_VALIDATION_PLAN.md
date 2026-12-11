@@ -1,6 +1,6 @@
 # MIMO Guardian Android — Device Validation Plan
 
-This plan is for controlled engineering tests only. Do not rely on this development build for personal safety or emergency response.
+This plan records the regression test procedure. Version 0.6.2 has passed the project owner's user-reported phone acceptance test; this does not constitute medical certification or a guarantee for every device. Do not rely on the app as the sole means of emergency response.
 
 ## Before testing
 - Use at least two Android phones for peer discovery and a third phone for multi-hop relay tests.
