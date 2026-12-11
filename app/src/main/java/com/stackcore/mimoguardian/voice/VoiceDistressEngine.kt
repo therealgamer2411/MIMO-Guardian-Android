@@ -465,7 +465,7 @@ class VoiceDistressEngine(
                 // can contain the speaker vector; discarding it and reading only the
                 // final flush loses valid spk/spk_frames fields.
                 if (recognizer.acceptWaveForm(chunk, count)) {
-                    runCatching { recognizer.result }
+                    runCatching { recognizer.getResult() }
                         .getOrNull()
                         ?.takeIf { it.isNotBlank() }
                         ?.let(resultJson::add)
@@ -474,7 +474,7 @@ class VoiceDistressEngine(
             }
 
             // Always flush the remaining audio and inspect this result too.
-            runCatching { recognizer.finalResult }
+            runCatching { recognizer.getFinalResult() }
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?.let(resultJson::add)
