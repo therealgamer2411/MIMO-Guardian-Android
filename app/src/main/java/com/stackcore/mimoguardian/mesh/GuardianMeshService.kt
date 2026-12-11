@@ -401,11 +401,20 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             incidentRestoreJob?.join()
             val repository = (application as GuardianApplication).emergencyRepository
             val authenticator = EmergencyEnvelopeAuthenticator(GuardianCrypto())
-            val packet = activeIncident ?: repository.activeForOrigin(
+            var packet = activeIncident ?: repository.activeForOrigin(
                 authenticator.localOriginId(), System.currentTimeMillis()
             ).maxByOrNull { it.revision }
+            // The Medic can finish its short interview before the SOS publication coroutine commits.
+            // Wait briefly for that same alert rather than losing the assessment or creating a second SOS.
+            repeat(30) {
+                if (packet != null) return@repeat
+                delay(1_000L)
+                packet = activeIncident ?: repository.activeForOrigin(
+                    authenticator.localOriginId(), System.currentTimeMillis()
+                ).maxByOrNull { it.revision }
+            }
             if (packet == null) {
-                updateServiceNotification("تم حفظ تقييم المصاب محليًا، لكن لم نعثر على بلاغ نشط لربطه به.")
+                updateServiceNotification("تم حفظ تقييم المصاب محليًا، لكن لم يظهر بلاغ نشط لربطه به.")
                 return@launch
             }
             val profile = GuardianProfileStore(applicationContext).read()
