@@ -48,7 +48,7 @@ fun MimoOnboardingScreen(
     ).value
     LaunchedEffect(Unit) { delay(1100); stage = initialStage.coerceIn(0, 3) }
     LaunchedEffect(stage, permissionsReady, bluetoothReady, locationReady, voiceEnrolled) {
-        if (stage == 1 && permissionsReady && bluetoothReady && locationReady) stage = if (voiceEnrolled) 3 else 2
+        if (stage == 1 && permissionsReady && bluetoothReady && locationReady) stage = 3
         if (stage == 2 && voiceEnrolled) stage = 3
     }
     Box(Modifier.fillMaxSize().background(Bg)) {
@@ -89,18 +89,11 @@ fun MimoOnboardingScreen(
                         TextButton(onClick = { stage = 2 }) { Text("المتابعة دون بعض الصلاحيات", color = MutedText) }
                         Text("سيطلب Android موافقتك قبل منح الصلاحيات أو تشغيل البلوتوث. يمكنك المتابعة، لكن ميزات الاتصال أو تحديد الموقع قد لا تعمل.", color = MutedText, fontSize = 10.sp, textAlign = TextAlign.Center)
                     }
-                    2 -> Panel("تسجيل بصمة صوتك", "نحتاج أربع عينات واضحة لصوت صاحب الحساب. اقرأ كل جملة لمدة 4-5 ثوانٍ حتى تتكون بصمة مستقرة.") {
+                    2 -> Panel("محرك Moonshine جاهز", "يستخدم التطبيق نموذج Moonshine لفهم عبارات الاستغاثة العربية محليًا، دون تسجيل بصمة صوت أو التحقق من هوية المتحدث.") {
                         Text("♫", color = Glow, fontSize = 48.sp)
-                        Text(if (started) "تحدث بصوتك الطبيعي، واستمر في كل عينة 4-5 ثوانٍ" else "اضغط بدء التسجيل ثم اقرأ أربع جمل مختلفة، كل جملة 4-5 ثوانٍ.", color = WhiteText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text(voiceStatus.ifBlank { "سيتم حفظ قالب البصمة مشفرًا على هذا الهاتف." }, color = Glow, fontSize = 11.sp, textAlign = TextAlign.Center)
-                        if (started) LinearProgressIndicator(
-                            progress = { ((Regex("(\\d)/4").find(voiceStatus)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f) / 4f).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape), color = Glow, trackColor = Color(0xFF293746)
-                        )
-                        val canRetry = listOf("تعذر", "فشل", "تعطلت", "لم يتم منح").any { voiceStatus.contains(it) }
-                        ActionButton(if (started && !canRetry) "التسجيل جارٍ…" else if (canRetry) "إعادة محاولة التسجيل" else "بدء تسجيل البصمة", { started = true; onStartVoiceEnrollment() }, !started || canRetry)
-                        TextButton(onClick = { onSkipVoice(); stage = 3 }) { Text("المتابعة دون بصمة صوتية", color = MutedText) }
-                        Text("السقوط وSOS اليدوي يعملان بصورة مستقلة عن البصمة.", color = Warn, fontSize = 10.sp, textAlign = TextAlign.Center)
+                        Text("يمكنك تفعيل الاستماع من لوحة الحماية بعد منح إذن الميكروفون.", color = WhiteText, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        Text("الاستغاثة اليدوية واكتشاف السقوط مستقلان عن الاستماع الصوتي.", color = Warn, fontSize = 10.sp, textAlign = TextAlign.Center)
+                        ActionButton("متابعة", { stage = 3 })
                     }
                     else -> Panel("أنت جاهز", "تم تجهيز ملفك الشخصي. يمكنك الآن الدخول إلى لوحة الحماية.") {
                         Text("✓", color = Good, fontSize = 48.sp, fontWeight = FontWeight.Black)
