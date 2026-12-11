@@ -62,7 +62,7 @@ fun FirstAidAssistantDialog(
     var listening by remember { mutableStateOf(false) }
     var lastTranscript by remember { mutableStateOf("") }
     var completed by remember { mutableStateOf(false) }
-    var answers by remember { mutableStateOf(linkedMapOf<String, String>()) }
+    var answers by remember { mutableStateOf<Map<String, String>>(linkedMapOf()) }
     val listeningGate = remember { AtomicBoolean(false) }
     var transcriber by remember { mutableStateOf<MicTranscriber?>(null) }
     var assessmentSent by remember { mutableStateOf(false) }
