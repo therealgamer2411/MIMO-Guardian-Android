@@ -291,6 +291,7 @@ private fun GuardianApplicationUi() {
                     fallPending = fallPending,
                     fallSecondsRemaining = fallSecondsRemaining,
                     connectedPeerCount = connectedPeerCount,
+                    nearbyPeerCount = nearbyPeerCount,
                     serviceStatus = serviceStatus,
                     hasActiveIncident = hasActiveLocalIncident,
                     recentHistory = recentHistory.take(3),
@@ -390,6 +391,7 @@ private fun OnePageDashboard(
     fallPending: Boolean,
     fallSecondsRemaining: Int,
     connectedPeerCount: Int,
+    nearbyPeerCount: Int,
     serviceStatus: String,
     hasActiveIncident: Boolean,
     recentHistory: List<EmergencyEntity>,
@@ -416,7 +418,7 @@ private fun OnePageDashboard(
             voiceEnabled = voiceEnabled, voiceEnrolled = voiceEnrolled,
             voiceListening = voiceListening, voicePartial = voicePartial,
             fallPending = fallPending, fallSecondsRemaining = fallSecondsRemaining,
-            connectedPeerCount = connectedPeerCount, serviceStatus = serviceStatus,
+            connectedPeerCount = connectedPeerCount, nearbyPeerCount = nearbyPeerCount, serviceStatus = serviceStatus,
             onBack = { activeSection = null }, onToggleFall = onToggleFall,
             onToggleVoice = onToggleVoice, onToggleNetwork = onToggleNetwork,
             onCancelFall = onCancelFall, onEnableBluetooth = onEnableBluetooth,
@@ -484,7 +486,7 @@ private fun OnePageDashboard(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
             FeatureNavigationCard("شبكة الاستغاثة", if (relayEnabled) "الخدمة نشطة" else "متوقفة", "⌘", relayEnabled, Modifier.weight(1f)) { activeSection = DashboardSection.NETWORK }
-            FeatureNavigationCard("الأجهزة القريبة", if (connectedPeerCount == 0) "لا يوجد اتصال" else "$connectedPeerCount جهاز متصل", "⌗", connectedPeerCount > 0, Modifier.weight(1f)) { activeSection = DashboardSection.PEERS }
+            FeatureNavigationCard("الأجهزة القريبة", when { nearbyPeerCount > connectedPeerCount -> "$nearbyPeerCount جهاز مكتشف"; connectedPeerCount > 0 -> "$connectedPeerCount جهاز متصل"; else -> "جارٍ البحث" }, "⌗", nearbyPeerCount > 0 || connectedPeerCount > 0, Modifier.weight(1f)) { activeSection = DashboardSection.PEERS }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
             FeatureNavigationCard("البلوتوث", if (bluetoothEnabled) "مفعّل" else "غير مفعّل", "ᛒ", bluetoothEnabled, Modifier.weight(1f)) { activeSection = DashboardSection.BLUETOOTH }
@@ -519,6 +521,7 @@ private fun DashboardFeatureScreen(
     fallPending: Boolean,
     fallSecondsRemaining: Int,
     connectedPeerCount: Int,
+    nearbyPeerCount: Int,
     serviceStatus: String,
     onBack: () -> Unit,
     onToggleFall: () -> Unit,
@@ -549,8 +552,7 @@ private fun DashboardFeatureScreen(
         DashboardSection.BLUETOOTH -> if (bluetoothEnabled) "البلوتوث مفعّل على الهاتف" else "البلوتوث متوقف"
         DashboardSection.LOCATION -> if (locationEnabled) "خدمات الموقع مفعّلة" else "خدمات الموقع متوقفة"
         DashboardSection.PEERS -> when {
-            nearbyPeerCount > connectedPeerCount -> "$nearbyPeerCount جهاز قريب — $connectedPeerCount متصل"
-            connectedPeerCount > 0 -> "$connectedPeerCount جهاز متصل"
+            nearbyPeerCount > 0 || connectedPeerCount > 0 -> "$nearbyPeerCount جهاز مكتشف — $connectedPeerCount متصل"
             else -> "جارٍ البحث عن أجهزة قريبة"
         }
     }
@@ -560,7 +562,7 @@ private fun DashboardFeatureScreen(
         DashboardSection.NETWORK -> "تسمح الشبكة للأجهزة القريبة المتوافقة بتمرير البلاغات فيما بينها. نشاط الخدمة لا يعني بالضرورة وجود هاتف آخر متصل."
         DashboardSection.BLUETOOTH -> "يستخدم التطبيق اتصال الأجهزة القريبة للمساعدة في اكتشاف الأجهزة وتمرير الاستغاثات. تفعيل البلوتوث وحده لا يعني أن شبكة التمرير بدأت."
         DashboardSection.LOCATION -> "يساعد الموقع في إرفاق إحداثيات الهاتف ببلاغ الطوارئ وتحديث موقع البلاغ عندما تسمح صلاحيات النظام."
-        DashboardSection.PEERS -> "هنا ترى عدد الأجهزة القريبة المتصلة فعليًا. إذا كان العدد صفرًا فهذا لا يمنع إنشاء بلاغ محليًا، لكنه يعني عدم وجود جهاز متصل لتمريره في هذه اللحظة."
+        DashboardSection.PEERS -> "يعرض التطبيق الأجهزة التي اكتشفها Nearby Connections بصورة منفصلة عن الأجهزة التي اكتمل الاتصال بها. الاكتشاف لا يعني أن نقل البلاغ بين الهاتفين أصبح جاهزًا حتى يكتمل الاتصال والتبادل الآمن."
     }
     val symbol = when (section) {
         DashboardSection.VOICE -> "◖"
