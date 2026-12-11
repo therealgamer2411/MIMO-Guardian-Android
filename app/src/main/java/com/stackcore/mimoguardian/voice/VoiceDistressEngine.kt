@@ -544,9 +544,9 @@ class VoiceDistressEngine(
         private const val SAMPLE_RATE = 16_000f
         private const val MIN_DISTRESS_AUDIO_SAMPLES = 8_000
         // Capture a longer clean window: 6 seconds total, requiring at least 2 seconds of voiced audio.
-        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 48_000
-        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 16_000
-        private const val MIN_ENROLLMENT_VOICED_FRAMES = 4
+        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 96_000 // 6 seconds at 16 kHz
+        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 32_000 // at least 2 seconds of voiced audio
+        private const val MIN_ENROLLMENT_VOICED_FRAMES = 8
         private const val MIN_ENROLLMENT_VOICE_RMS = 0.010f
         private const val MIN_ENROLLMENT_VOICE_PEAK = 0.025f
         private const val MIN_VECTOR_SIZE = 64
