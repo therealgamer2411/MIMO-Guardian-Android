@@ -70,7 +70,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 stopVoicePipeline()
                 stopIncidentLocationTracking()
                 stopTransport()
-                runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, false).putBoolean(KEY_FALL_ENABLED, false).putInt(KEY_PEER_COUNT, 0).apply()
+                runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, false).putBoolean(KEY_FALL_ENABLED, false)
+                    .putInt(KEY_PEER_COUNT, 0).putInt(KEY_DISCOVERED_PEER_COUNT, 0).apply()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
@@ -770,6 +771,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         updateServiceNotification("شبكة الاستغاثة تعمل — بانتظار أجهزة قريبة")
     }
 
+    override fun onPeerDiscoveryChanged(discoveredCount: Int) {
+        runtimePrefs().edit().putInt(KEY_DISCOVERED_PEER_COUNT, discoveredCount.coerceAtLeast(0)).apply()
+    }
+
     override fun onBytesReceived(endpointId: String, bytes: ByteArray) {
         serviceScope.launch {
             if (!::router.isInitialized) return@launch
@@ -808,7 +813,10 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
     }
 
     override fun onTransportError(message: String) {
-        runtimePrefs().edit().putInt(KEY_PEER_COUNT, 0).apply()
+        runtimePrefs().edit()
+            .putInt(KEY_PEER_COUNT, if (::transport.isInitialized) transport.connectedPeerCount() else 0)
+            .putInt(KEY_DISCOVERED_PEER_COUNT, 0)
+            .apply()
         updateServiceNotification(message)
     }
 
@@ -943,6 +951,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         private const val KEY_FALL_FREEFALL_MS = "fall_freefall_ms"
         private const val KEY_FALL_STILLNESS_MS = "fall_stillness_ms"
         const val KEY_PEER_COUNT = "peer_count"
+        const val KEY_DISCOVERED_PEER_COUNT = "discovered_peer_count"
         const val KEY_LAST_STATUS = "last_status"
         private const val KEY_PENDING_MEDIC_ASSESSMENT = "pending_medic_assessment"
         private const val SERVICE_CHANNEL = "guardian_mesh_service"
