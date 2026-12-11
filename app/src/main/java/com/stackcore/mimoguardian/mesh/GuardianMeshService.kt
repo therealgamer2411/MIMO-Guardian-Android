@@ -94,8 +94,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 if (runtimePrefs().getBoolean(KEY_FALL_ENABLED, false)) {
                     startFallMonitoring()
                 }
-                if (runtimePrefs().getBoolean(KEY_VOICE_ENABLED, false) &&
-                    runtimePrefs().getBoolean(KEY_VOICE_ENROLLED, false)) {
+                if (runtimePrefs().getBoolean(KEY_VOICE_ENABLED, false)) {
                     startVoicePipeline(false)
                 }
             }
@@ -354,6 +353,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                     .apply()
             })
         runtimePrefs().edit()
+            .putBoolean(KEY_VOICE_ENROLLED, true) // Moonshine-only mode has no speaker enrollment.
             .putBoolean(KEY_VOICE_LISTENING, false)
             .putString(KEY_VOICE_PARTIAL, "")
             .apply()
