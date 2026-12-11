@@ -4,6 +4,9 @@ on:
     branches:
       - fix/vosk-speaker-enrollment
   workflow_dispatch:
+  pull_request:
+    branches:
+      - android/presentation-polish
 permissions:
   contents: read
 jobs:
