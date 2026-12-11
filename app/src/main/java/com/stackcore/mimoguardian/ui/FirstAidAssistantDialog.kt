@@ -74,21 +74,6 @@ fun FirstAidAssistantDialog(
         answers.forEach { (question, answer) -> append("$question: $answer. ") }
     }.take(1800)
 
-    fun finishAssessment(finalMessage: String) {
-        if (completed) return
-        completed = true
-        listeningGate.set(false)
-        listening = false
-        speaking = false
-        val summary = buildAssessment()
-        if (!assessmentSent) {
-            assessmentSent = true
-            onAssessmentReady(summary)
-        }
-        engineStatus = "اكتمل التقييم المحلي وحُفظ ملخص الإجابات ضمن بيانات البلاغ."
-        speakLocal(finalMessage, startListeningAfter = false)
-    }
-
     fun speakLocal(text: String, startListeningAfter: Boolean = true) {
         listeningGate.set(false)
         listening = false
@@ -109,6 +94,22 @@ fun FirstAidAssistantDialog(
         }
     }
 
+
+
+    fun finishAssessment(finalMessage: String) {
+        if (completed) return
+        completed = true
+        listeningGate.set(false)
+        listening = false
+        speaking = false
+        val summary = buildAssessment()
+        if (!assessmentSent) {
+            assessmentSent = true
+            onAssessmentReady(summary)
+        }
+        engineStatus = "اكتمل التقييم المحلي وحُفظ ملخص الإجابات ضمن بيانات البلاغ."
+        speakLocal(finalMessage, startListeningAfter = false)
+    }
     fun handleAnswer(raw: String) {
         val text = raw.trim().take(240)
         if (text.isBlank() || completed) return
