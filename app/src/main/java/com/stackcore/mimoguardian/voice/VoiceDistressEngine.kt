@@ -450,19 +450,26 @@ class VoiceDistressEngine(
             return null
         }
         return try {
-            // Feed bounded PCM chunks so Vosk can detect speech endpoints and emit speaker metadata.
-            val resultJson = ArrayList<String>()
+            // Enrollment is one continuous six-second sample. Vosk normally finalizes
+            // every short pause as a separate utterance; those fragments often contain
+            // fewer than its 50 non-silence speaker frames and therefore have no "spk".
+            // Extend endpoint delays so the complete enrollment take is evaluated once.
+            recognizer.setEndpointerDelays(10f, 10f, 30f)
             val chunkSize = 4_000 // 250 ms at 16 kHz
             var offset = 0
             while (offset < audio.size) {
                 val count = minOf(chunkSize, audio.size - offset)
                 val chunk = audio.copyOfRange(offset, offset + count)
-                if (recognizer.acceptWaveForm(chunk, count)) {
-                    runCatching { recognizer.getResult() }.getOrNull()?.takeIf { it.isNotBlank() }?.let(resultJson::add)
-                }
+                recognizer.acceptWaveForm(chunk, count)
                 offset += count
             }
-            runCatching { recognizer.getFinalResult() }.getOrNull()?.takeIf { it.isNotBlank() }?.let(resultJson::add)
+
+            // FinalResult flushes the feature pipeline and computes the x-vector
+            // across the entire recording rather than isolated short speech fragments.
+            val resultJson = listOfNotNull(
+                runCatching { recognizer.getFinalResult() }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+            )
 
             var sawSpeakerField = false
             var rejection = "لم يُرجع Vosk حقل spk في نتيجة المقطع"
