@@ -165,7 +165,7 @@ class VoiceDistressEngine(
                         speakerSpeechModel = Model(speakerSpeechModelPath)
                         speakerModel = SpeakerModel(speakerModelPath)
                         if (running.get() && enrollmentMode) {
-                            onStatus("الميكروفون جاهز. تحدث الآن لمدة 6 ثوانٍ متصلة قدر الإمكان؛ يتم تجهيز بصمتك محليًا.")
+                            onStatus("الميكروفون جاهز. تحدث بشكل طبيعي، ثم أوقف التسجيل عندما تنتهي. سيحلل Vosk العينة كاملة.")
                         }
                     } catch (error: Exception) {
                         if (running.get() && enrollmentMode) {
@@ -177,7 +177,7 @@ class VoiceDistressEngine(
             }
             onStatus(
                 when {
-                    enroll -> "الميكروفون يعمل. نحتاج عينة صوتية واحدة مدتها 6 ثوانٍ."
+                    enroll -> "الميكروفون يعمل. سجّل صوتك بشكل طبيعي ثم أوقف التسجيل؛ لن نحذف أجزاء من العينة."
                     pipeline.acousticAvailable -> "المراقبة تعمل محليًا: فهم الكلام وتحليل الأصوات من ميكروفون واحد."
                     else -> "المراقبة تعمل محليًا عبر فهم الكلام؛ مصنف الأصوات غير متاح حاليًا."
                 }
@@ -335,8 +335,8 @@ class VoiceDistressEngine(
             }
 
             if (enrollmentAudioBuffer.size >= MIN_ENROLLMENT_AUDIO_SAMPLES) {
-                // This is one bounded six-second recording, not an endless sequence of samples.
-                // Stop after the first six-second take and process it off the capture thread.
+                // This is the complete user-controlled recording, not an endless sequence of samples.
+                // The full take is retained until the user stops recording and process it off the capture thread.
                 enrollmentCaptureFinished.set(true)
                 if (enrollmentVoicedSamples >= MIN_ENROLLMENT_VOICED_SAMPLES &&
                     enrollmentVoicedFrames >= MIN_ENROLLMENT_VOICED_FRAMES
@@ -353,7 +353,7 @@ class VoiceDistressEngine(
         }
 
         if (rejectedSilentWindow) {
-            onStatus("لم تكن عينة الست ثواني واضحة بما يكفي. انتهى التسجيل؛ اضغط إعادة المحاولة وسجّل مرة واحدة بصوتك الطبيعي.")
+            onStatus("لم يلتقط التسجيل كلامًا كافيًا. تحدث بوضوح ثم أعد المحاولة؛ لن نحذف أي جزء من التسجيل.")
             runCatching { executor.execute {
                 runCatching { sharedAudio?.stop() }
                 onListeningChanged(false)
@@ -368,7 +368,7 @@ class VoiceDistressEngine(
             onStatus("الميكروفون يلتقط صوتك — تجميع العينة $progress٪. استمر في الكلام بشكل طبيعي.")
         }
         val readySample = sample ?: return
-        onStatus("تم التقاط كلام كافٍ — جارٍ تحليل بصمة صوتك.")
+        onStatus("تم حفظ التسجيل كاملًا — جارٍ فحص إطارات المتحدث ثم استخراج البصمة.")
         try {
             executor.execute {
                 try {
@@ -482,8 +482,8 @@ class VoiceDistressEngine(
                     rejection = "طول متجه Vosk هو " + values.length() + " قيمة فقط"
                     continue
                 }
-                if (frames >= 0 && frames < minimumFrames) {
-                    rejection = "spk_frames=" + frames + "، والمطلوب " + minimumFrames
+                if (frames < minimumFrames) {
+                    rejection = "spk_frames=" + frames + "، والحد الأدنى " + minimumFrames
                     continue
                 }
                 val vector = FloatArray(values.length()) { values.optDouble(it, Double.NaN).toFloat() }
@@ -543,16 +543,16 @@ class VoiceDistressEngine(
     companion object {
         private const val SAMPLE_RATE = 16_000f
         private const val MIN_DISTRESS_AUDIO_SAMPLES = 8_000
-        // Capture a longer clean window: 6 seconds total, requiring at least 2 seconds of voiced audio.
-        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 96_000 // 6 seconds at 16 kHz
-        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 32_000 // at least 2 seconds of voiced audio
-        private const val MIN_ENROLLMENT_VOICED_FRAMES = 8
+        // Keep the full user recording. Only the Vosk speaker-frame threshold determines whether the embedding can be accepted.
+        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 48_000 // minimum safety length: 3 seconds at 16 kHz; the full take is analyzed
+        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 0 // Vosk speaker frames, not an app-side duration estimate, decide voice sufficiency
+        private const val MIN_ENROLLMENT_VOICED_FRAMES = 0
         private const val MIN_ENROLLMENT_VOICE_RMS = 0.010f
         private const val MIN_ENROLLMENT_VOICE_PEAK = 0.025f
         private const val MIN_VECTOR_SIZE = 64
         private const val MIN_VECTOR_ENERGY = 1e-10
         private const val MIN_DISTRESS_SPEAKER_FRAMES = 50
-        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 60
+        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 50
         // This cosine threshold is provisional and must be calibrated on this app's field data.
         private const val OWNER_MATCH_THRESHOLD = 0.55f
         private const val ALERT_COOLDOWN_MS = 180_000L
