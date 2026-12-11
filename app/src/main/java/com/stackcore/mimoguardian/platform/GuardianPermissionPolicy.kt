@@ -29,10 +29,8 @@ object GuardianPermissionPolicy {
         }
     }.toTypedArray()
 
-    fun relayPermissions(): Array<String> = buildList {
-        addAll(meshPermissions())
-        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-    }.distinct().toTypedArray()
+    // Notifications are optional on Android 13+. Denying them must not block offline peer networking.
+    fun relayPermissions(): Array<String> = meshPermissions()
 
     fun locationPermissions(): Array<String> = if (Build.VERSION.SDK_INT >= 29) {
         arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
