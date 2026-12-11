@@ -86,7 +86,7 @@ private fun GuardianApplicationUi() {
     var voiceEnrolled by remember { mutableStateOf(true) }
     var fallPending by remember { mutableStateOf(false) }
     var fallSecondsRemaining by remember { mutableIntStateOf(0) }
-    var pendingVoiceAction by remember { mutableStateOf(GuardianMeshService.ACTION_ENROLL_VOICE) }
+    var pendingVoiceAction by remember { mutableStateOf(GuardianMeshService.ACTION_ENABLE_VOICE) }
     var activeTab by remember { mutableIntStateOf(0) }
     var recentHistory by remember { mutableStateOf<List<EmergencyEntity>>(emptyList()) }
     var hasActiveLocalIncident by remember { mutableStateOf(false) }
@@ -243,14 +243,13 @@ private fun GuardianApplicationUi() {
                         }
                     },
                     onStartVoiceEnrollment = {
-                        pendingVoiceAction = GuardianMeshService.ACTION_ENROLL_VOICE
+                        pendingVoiceAction = GuardianMeshService.ACTION_ENABLE_VOICE
                         if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-                            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENROLL_VOICE))
+                            ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_ENABLE_VOICE))
                         else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
                     },
                     onSkipVoice = {
                         voiceSkippedThisSession = true
-                        context.startService(Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_DISABLE_VOICE))
                     },
                     onFinish = {
                         onboardingPrefs.edit().putBoolean("complete_v1", true).apply()
