@@ -113,6 +113,10 @@ fun FirstAidAssistantDialog(
     fun handleAnswer(raw: String) {
         val text = raw.trim().take(240)
         if (text.isBlank() || completed) return
+        // A manual button answer must cancel any pending microphone capture,
+        // otherwise one buffered transcript could answer the next question too.
+        listeningGate.set(false)
+        listening = false
         val normalized = text.lowercase(Locale.ROOT)
             .replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
             .replace("ة", "ه")
@@ -146,6 +150,18 @@ fun FirstAidAssistantDialog(
         }
 
         answers = answers.toMutableMap().also { it[question.key] = text }
+
+        // Critical red flags end the interview immediately. Never keep asking
+        // routine questions when the patient is unresponsive or not breathing normally.
+        if (question.key == "وعي واستجابة" && isNegative) {
+            finishAssessment("لم يتم تأكيد الاستجابة. اطلب الإسعاف فورًا ولا تحرك المصاب. إذا كان هناك شخص قريب فليتولى طلب المساعدة ومراقبة التنفس.")
+            return
+        }
+        if (question.key == "التنفس" && isNegative) {
+            finishAssessment("هذه حالة طارئة. اطلب الإسعاف فورًا ولا تؤخر طلب المساعدة. إذا توقف التنفس وكان هناك شخص مدرب فليتبع تعليمات الطوارئ.")
+            return
+        }
+
         val response = when (question.key) {
             "وعي واستجابة" -> if (isNegative) "إذا كنت لا تستطيع الاستجابة بوضوح، لا تحاول الحركة. طلب الاستغاثة مستمر." else "حسنًا، سأطرح أسئلة قصيرة."
             "التنفس" -> if (isNegative) "هذه حالة طارئة. اطلب الإسعاف فورًا ولا تؤخر طلب المساعدة. إذا توقف التنفس وكان هناك شخص مدرب فليتبع تعليمات الطوارئ." else "حسنًا، نكمل التقييم."
