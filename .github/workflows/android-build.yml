@@ -2,7 +2,7 @@ name: Android build
 
 on:
   push:
-    branches: [ "main", "android/**" ]
+    branches: [ "main", "android/**", "release/**" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
