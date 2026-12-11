@@ -175,7 +175,7 @@ class MainActivity : Activity() {
         }
 
         val actualSpeech = findModelDirectory(speechDir) ?: error("لم نعثر على am/final.mdl داخل النموذج العربي.")
-        val actualSpeaker = findSpeakerDirectory(speakerDir) ?: error("لم نعثر على final.ext.raw داخل نموذج المتحدث.")
+        val actualSpeaker = findSpeakerDirectory(speakerDir) ?: error("نموذج المتحدث غير مكتمل: يلزم final.ext.raw و mfcc.conf و mean.vec و transform.mat.")
         speechModel = Model(actualSpeech.absolutePath)
         speakerModel = SpeakerModel(actualSpeaker.absolutePath)
     }
@@ -229,7 +229,7 @@ class MainActivity : Activity() {
 
     private fun findSpeakerDirectory(root: File): File? =
         if (!root.exists()) null else root.walkTopDown().firstOrNull {
-            it.isDirectory && File(it, "final.ext.raw").isFile && File(it, "mfcc.conf").isFile
+            it.isDirectory && File(it, "final.ext.raw").isFile && File(it, "mfcc.conf").isFile && File(it, "mean.vec").isFile && File(it, "transform.mat").isFile
         }
 
     private data class Diagnostic(
@@ -273,8 +273,12 @@ class MainActivity : Activity() {
             recorder.release()
         }
 
-        val audio = FloatArray(pcm.size) { pcm[it] / 32768.0f }
-        val rms = sqrt(audio.sumOf { (it * it).toDouble() } / audio.size).toFloat()
+        // Vosk float input expects int16-scale PCM, not normalized [-1, 1] floats.
+        // Pass ShortArray directly so the signal is not attenuated by 32768x.
+        val rms = sqrt(pcm.sumOf {
+            val normalized = it / 32768.0
+            normalized * normalized
+        } / pcm.size).toFloat()
         check(rms > 0.003f) { "الصوت المسجل منخفض جدًا أو صامت (RMS=%.5f).".format(rms) }
 
         val recognizer = Recognizer(
@@ -283,7 +287,7 @@ class MainActivity : Activity() {
             speakerModel ?: error("نموذج المتحدث غير محمّل.")
         )
         return try {
-            recognizer.acceptWaveForm(audio, audio.size)
+            recognizer.acceptWaveForm(pcm, pcm.size)
             val raw = recognizer.finalResult
             val json = JSONObject(raw)
             val keys = mutableListOf<String>()
