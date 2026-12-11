@@ -36,6 +36,7 @@ fun TrustedContactsDialog(onDismiss: () -> Unit) {
     var displayName by remember { mutableStateOf("MIMO Guardian") }
     var myQr by remember { mutableStateOf<String?>(null) }
     var scannedContact by remember { mutableStateOf<ContactPairingPayload?>(null) }
+    var pastedPairingData by remember { mutableStateOf("") }
     var comparedCode by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var contacts by remember { mutableStateOf<List<TrustedContact>>(emptyList()) }
@@ -147,6 +148,30 @@ fun TrustedContactsDialog(onDismiss: () -> Unit) {
                     onClick = { scanContact() },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("مسح رمز الهاتف الآخر بالكاميرا") }
+
+                OutlinedTextField(
+                    value = pastedPairingData,
+                    onValueChange = { pastedPairingData = it.take(12_000) },
+                    label = { Text("أو الصق بيانات الهوية هنا") },
+                    placeholder = { Text("انسخ البيانات من الهاتف الآخر ثم الصقها") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    maxLines = 4
+                )
+                OutlinedButton(
+                    enabled = !busy && pastedPairingData.isNotBlank(),
+                    onClick = {
+                        try {
+                            scannedContact = ContactPairingQrCodec.parse(pastedPairingData.trim())
+                            comparedCode = false
+                            message = "قارن رمز التحقق مع الهاتف الآخر قبل إضافة الهوية."
+                        } catch (error: Exception) {
+                            scannedContact = null
+                            message = error.localizedMessage ?: "بيانات الاقتران غير صحيحة."
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("تحقق من البيانات المُلصقة") }
 
                 scannedContact?.let { payload ->
                     Card(Modifier.fillMaxWidth()) {
