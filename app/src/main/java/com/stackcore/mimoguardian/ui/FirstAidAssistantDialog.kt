@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -81,17 +82,7 @@ fun FirstAidAssistantDialog(
         }
         val utteranceId = "mimo-medic-${System.nanoTime()}"
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-        if (startListeningAfter) {
-            // The transcriber remains loaded locally; open the answer gate only after TTS
-            // finishes so it does not mistake the assistant's own question for the patient.
-            mainHandler.postDelayed({
-                if (!completed) {
-                    listeningGate.set(true)
-                    listening = true
-                    engineStatus = "أستمع لإجابتك... تحدث الآن."
-                }
-            }, 1800L)
-        }
+        if (startListeningAfter) engineStatus = "جارٍ نطق السؤال بصوت محلي...";
     }
 
     fun handleAnswer(raw: String) {
@@ -152,6 +143,25 @@ fun FirstAidAssistantDialog(
                 ttsReady = result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
             }
         }
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onDone(utteranceId: String?) {
+                if (utteranceId?.startsWith("mimo-medic-") == true) {
+                    mainHandler.postDelayed({
+                        if (!completed && transcriber != null) {
+                            listeningGate.set(true)
+                            listening = true
+                            engineStatus = "أستمع لإجابتك... تحدث الآن."
+                        }
+                    }, 350L)
+                }
+            }
+            override fun onError(utteranceId: String?) {
+                mainHandler.post {
+                    engineStatus = "تعذر تشغيل الصوت المحلي؛ يمكنك قراءة السؤال والضغط على زر الاستماع."
+                }
+            }
+        })
         tts = engine
         onDispose {
             listeningGate.set(false)
