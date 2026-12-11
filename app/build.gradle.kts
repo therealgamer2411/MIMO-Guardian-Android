@@ -26,6 +26,13 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     sourceSets.getByName("main").assets.srcDir(bundledVoiceAssets)
+    packaging {
+        jniLibs {
+            // Moonshine and the direct ONNX Runtime dependency both ship this same JNI library.
+            // Package one copy per ABI instead of failing native-library merge.
+            pickFirsts += setOf("**/libonnxruntime.so")
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
