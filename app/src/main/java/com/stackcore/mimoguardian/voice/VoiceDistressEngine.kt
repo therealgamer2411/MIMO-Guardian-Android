@@ -43,8 +43,7 @@ class VoiceDistressEngine(
     @Volatile private var enrollmentRecorder: VoiceEnrollmentRecorder? = null
     @Volatile private var lastEnrollmentProgressAt = 0L
     private var sharedAudio: SharedAudioTranscriber? = null
-    private var speakerSpeechModel: Model? = null
-    private var speakerModel: SpeakerModel? = null
+    private var ecapaEmbedder: EcapaSpeakerEmbedder? = null
     private var worker: ExecutorService? = null
     @Volatile private var enrollmentMode = false
     @Volatile private var lastAlertAt = 0L
@@ -81,8 +80,7 @@ class VoiceDistressEngine(
             // models can take several seconds on mid-range phones, so do it on the
             // speaker worker while PCM capture is already running.
             if (!enroll) {
-                speakerSpeechModel = Model(speakerSpeechModelPath)
-                speakerModel = SpeakerModel(speakerModelPath)
+                ecapaEmbedder = EcapaSpeakerEmbedder(appContext)
             }
 
             if (enroll) {
@@ -90,8 +88,7 @@ class VoiceDistressEngine(
                 onStatus("جارٍ تجهيز مسجل الصوت ونموذج بصمة المتحدث...")
                 executor.execute {
                     try {
-                        speakerSpeechModel = Model(speakerSpeechModelPath)
-                        speakerModel = SpeakerModel(speakerModelPath)
+                        ecapaEmbedder = EcapaSpeakerEmbedder(appContext)
                         if (!running.get() || !enrollmentMode) return@execute
                         val recorder = VoiceEnrollmentRecorder(
                             appContext,
@@ -255,10 +252,8 @@ class VoiceDistressEngine(
     }
 
     private fun releaseSpeakerModels() {
-        runCatching { speakerModel?.close() }
-        speakerModel = null
-        runCatching { speakerSpeechModel?.close() }
-        speakerSpeechModel = null
+        runCatching { ecapaEmbedder?.close() }
+        ecapaEmbedder = null
     }
 
     private fun handleCompletedLine(line: TranscriptLine) {
@@ -275,12 +270,8 @@ class VoiceDistressEngine(
         if (text.isBlank() || !isDistressPhrase(text)) return
         onPartialSpeech(text)
 
-        val speakerVector = extractSpeakerVector(
-            audio,
-            MIN_DISTRESS_SPEAKER_FRAMES,
-            MIN_DISTRESS_AUDIO_SAMPLES
-        ) ?: run {
-            showHint("تم التقاط عبارة استغاثة، لكن مقطعها قصير للتحقق من صاحب الحساب. أعد العبارة بوضوح أو استخدم زر الاستغاثة اليدوي.")
+        val speakerVector = runCatching { ecapaEmbedder?.embed(audio) }.getOrNull() ?: run {
+            showHint("تم التقاط عبارة استغاثة، لكن الصوت غير كافٍ لاستخراج بصمة المتحدث. أعد العبارة بوضوح أو استخدم زر الاستغاثة اليدوي.")
             return
         }
         if (!running.get()) return
@@ -399,11 +390,7 @@ class VoiceDistressEngine(
 
     private fun processEnrollmentSample(sample: FloatArray) {
         if (!running.get() || !enrollmentMode) return
-        val vector = extractSpeakerVector(
-            sample,
-            MIN_ENROLLMENT_SPEAKER_FRAMES,
-            MIN_ENROLLMENT_AUDIO_SAMPLES
-        )
+        val vector = runCatching { ecapaEmbedder?.embed(sample) }.getOrNull()
         if (!running.get() || !enrollmentMode) return
 
         if (vector == null) {
