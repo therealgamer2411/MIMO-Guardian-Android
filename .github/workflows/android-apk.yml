@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - fix/vosk-speaker-enrollment
+      - feature/ecapa-speaker-embedding
   workflow_dispatch:
   pull_request:
     branches:
