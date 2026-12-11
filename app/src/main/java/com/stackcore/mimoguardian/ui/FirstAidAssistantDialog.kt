@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
-private data class MedicQuestion(val prompt: String, val key: String)
+private data class MedicQuestion(val prompt: String, val key: String, val freeText: Boolean = false)
 
 private val MEDIC_QUESTIONS = listOf(
     MedicQuestion("أنا ميمو، مساعدك الإسعافي المحلي. هل تسمعني وهل أنت واعٍ؟ قل نعم أو لا.", "وعي واستجابة"),
@@ -57,7 +57,10 @@ fun FirstAidAssistantDialog(
     }
     var engineStatus by remember { mutableStateOf("تهيئة المساعد الإسعافي المحلي...") }
     var currentQuestion by remember { mutableIntStateOf(0) }
+    var activeQuestions by remember { mutableStateOf(MEDIC_QUESTIONS) }
     var currentPrompt by remember { mutableStateOf(MEDIC_QUESTIONS.first().prompt) }
+    var speaking by remember { mutableStateOf(false) }
+    var firstPromptPending by remember { mutableStateOf(true) }
     var listening by remember { mutableStateOf(false) }
     var lastTranscript by remember { mutableStateOf("") }
     var completed by remember { mutableStateOf(false) }
@@ -71,56 +74,105 @@ fun FirstAidAssistantDialog(
         answers.forEach { (question, answer) -> append("$question: $answer. ") }
     }.take(1800)
 
+    fun finishAssessment(finalMessage: String) {
+        if (completed) return
+        completed = true
+        listeningGate.set(false)
+        listening = false
+        speaking = false
+        val summary = buildAssessment()
+        if (!assessmentSent) {
+            assessmentSent = true
+            onAssessmentReady(summary)
+        }
+        engineStatus = "اكتمل التقييم المحلي وحُفظ ملخص الإجابات ضمن بيانات البلاغ."
+        speakLocal(finalMessage, startListeningAfter = false)
+    }
+
     fun speakLocal(text: String, startListeningAfter: Boolean = true) {
         listeningGate.set(false)
         listening = false
+        speaking = true
         val engine = tts
         if (engine == null || !ttsReady) {
-            engineStatus = "الصوت المحلي غير جاهز؛ اقرأ السؤال واضغط زر الاستماع."
+            speaking = false
+            engineStatus = "الصوت المحلي لم يجهز بعد؛ سيظهر السؤال ويمكنك الإجابة من الأزرار."
             return
         }
-        val utteranceId = "mimo-medic-${System.nanoTime()}"
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-        if (startListeningAfter) engineStatus = "جارٍ نطق السؤال بصوت محلي...";
+        val utteranceId = "mimo-medic-\${System.nanoTime()}"
+        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        if (result == TextToSpeech.ERROR) {
+            speaking = false
+            engineStatus = "تعذر نطق السؤال؛ اقرأه وأجب من الأزرار."
+        } else if (startListeningAfter) {
+            engineStatus = "ميمو يقرأ السؤال. بعد انتهاء الصوت سيبدأ الاستماع تلقائيًا."
+        }
     }
 
     fun handleAnswer(raw: String) {
         val text = raw.trim().take(240)
         if (text.isBlank() || completed) return
-        lastTranscript = text
-        val question = MEDIC_QUESTIONS.getOrNull(currentQuestion) ?: return
-        answers = answers.toMutableMap().also { it[question.key] = text }
         val normalized = text.lowercase(Locale.ROOT)
             .replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
+            .replace("ة", "ه")
             .replace(Regex("[\\p{Punct}؟،.!]+"), " ")
-        val negative = listOf("لا", "لأ", "مش", "مو", "مفيش", "مافيش", "غير قادر", "مش قادر", "مش طبيعي")
-            .any { normalized.contains(it) }
-        val positive = listOf("نعم", "ايوه", "أيوه", "اه", "تمام", "طبيعي", "اقدر", "قادر")
-            .any { normalized.contains(it) }
+            .replace(Regex("\\s+"), " ").trim()
+
+        if (listOf("قل نعم او لا", "السؤال التالي", "انا ميمو مساعدك").any { normalized.contains(it) }) {
+            engineStatus = "لم أعتبر صوت السؤال إجابة. أستمع الآن إلى إجابتك."
+            return
+        }
+
+        lastTranscript = text
+        val question = activeQuestions.getOrNull(currentQuestion) ?: return
+        val unableToSpeak = normalized.contains("لا استطيع الكلام") ||
+            normalized.contains("مش قادر اتكلم") || normalized.contains("لا اقدر الكلام")
+        if (unableToSpeak) {
+            answers = answers.toMutableMap().also { it[question.key] = "المصاب لا يستطيع الكلام أو الرد" }
+            finishAssessment("لا تحاول الكلام. تم تسجيل عدم القدرة على الرد. سيظل طلب الاستغاثة قائمًا. إذا كان هناك شخص قريب فليطلب الإسعاف فورًا.")
+            return
+        }
+
+        val negativeWords = listOf("لا", "لأ", "مش", "مو", "مفيش", "مافيش", "غير قادر", "مش قادر", "مش طبيعي")
+        val positiveWords = listOf("نعم", "ايوه", "اه", "أجل", "تمام", "طبيعي", "اقدر", "قادر", "يوجد")
+        val isNegative = negativeWords.any { normalized == it || normalized.startsWith("$it ") || normalized.contains(" $it ") }
+        val isPositive = positiveWords.any { normalized == it || normalized.startsWith("$it ") || normalized.contains(" $it ") }
+
+        if (!question.freeText && !isNegative && !isPositive) {
+            engineStatus = "لم أفهم إجابة واضحة. لن أنتقل للسؤال التالي؛ أجب بنعم أو لا، أو استخدم الزرين."
+            speakLocal("لم أسمع إجابة واضحة. من فضلك قل نعم أو لا.")
+            return
+        }
+
+        answers = answers.toMutableMap().also { it[question.key] = text }
         val response = when (question.key) {
-            "التنفس" -> if (negative) "إذا كان التنفس غير طبيعي أو متوقف، اطلب الإسعاف فورًا. إذا كنت بجانب المصاب، ابدأ الإنعاش إذا كنت مدربًا واتبع تعليمات الطوارئ." else "حافظ على هدوئك وابقَ في وضع مريح، وسنستكمل التقييم."
-            "نزيف شديد" -> if (positive && !negative) "اضغط بقوة وباستمرار على مكان النزيف بقطعة قماش نظيفة. لا ترفع الضغط كل لحظة ولا تنزع أي جسم مغروس." else "راقب أي نزيف جديد ولا تحرك المصاب دون ضرورة."
-            "ألم شديد" -> if (positive && !negative) "لا تحاول الحركة أو الوقوف. خصوصًا مع ألم الرأس أو الرقبة أو الظهر، انتظر المساعدة." else "حسنًا، سنكمل التقييم."
-            "القدرة على الحركة" -> if (negative) "لا تحاول الوقوف أو إجبار الأطراف على الحركة. أخبر المسعفين بمكان الضعف أو الألم." else "حسنًا، ابقَ في مكان آمن."
-            "وعي واستجابة" -> if (negative) "إذا لم تكن قادرًا على الرد، لا تحاول الكلام. البلاغ مستمر. إذا كان هناك شخص بجوارك فليطلب الإسعاف فورًا." else "أنا معك. سأطرح عليك أسئلة قصيرة لأفهم حالتك."
+            "وعي واستجابة" -> if (isNegative) "إذا كنت لا تستطيع الاستجابة بوضوح، لا تحاول الحركة. طلب الاستغاثة مستمر." else "حسنًا، سأطرح أسئلة قصيرة."
+            "التنفس" -> if (isNegative) "هذه حالة طارئة. اطلب الإسعاف فورًا ولا تؤخر طلب المساعدة. إذا توقف التنفس وكان هناك شخص مدرب فليتبع تعليمات الطوارئ." else "حسنًا، نكمل التقييم."
+            "نزيف شديد" -> if (isPositive) "اضغط مباشرة وباستمرار على مكان النزيف بقطعة قماش نظيفة." else "حسنًا، نكمل."
+            "ألم شديد" -> if (isPositive) "تجنب الحركة، خصوصًا إذا كان الألم في الرأس أو الرقبة أو الظهر." else "حسنًا، نكمل."
+            "القدرة على الحركة" -> if (isNegative) "لا تحاول الوقوف أو إجبار الطرف المصاب على الحركة." else "حسنًا."
             else -> "شكرًا، سجلت إجابتك."
         }
-        val next = currentQuestion + 1
-        if (next < MEDIC_QUESTIONS.size) {
-            currentQuestion = next
-            currentPrompt = MEDIC_QUESTIONS[next].prompt
-            speakLocal("$response السؤال التالي: ${currentPrompt}")
+
+        val followUp = when (question.key) {
+            "نزيف شديد" -> if (isPositive) MedicQuestion("أين يوجد النزيف؟ صف مكانه بكلمات بسيطة.", "مكان النزيف", true) else null
+            "ألم شديد" -> if (isPositive) MedicQuestion("أين تشعر بالألم تحديدًا؟", "مكان الألم", true) else null
+            "القدرة على الحركة" -> if (isNegative) MedicQuestion("أي جزء لا تستطيع تحريكه؟", "موضع ضعف الحركة", true) else null
+            "أعراض أخرى" -> if (isPositive) MedicQuestion("صف الإصابة أو الأعراض الأخرى بكلمات بسيطة.", "تفاصيل الأعراض", true) else null
+            else -> null
+        }
+
+        val nextIndex = currentQuestion + 1
+        val updatedQuestions = activeQuestions.toMutableList()
+        if (followUp != null) updatedQuestions.add(nextIndex, followUp)
+        activeQuestions = updatedQuestions
+
+        if (nextIndex < activeQuestions.size) {
+            currentQuestion = nextIndex
+            currentPrompt = activeQuestions[nextIndex].prompt
+            speakLocal("$response السؤال التالي: $currentPrompt")
         } else {
-            completed = true
-            listeningGate.set(false)
-            listening = false
-            val summary = buildAssessment()
-            if (!assessmentSent) {
-                assessmentSent = true
-                onAssessmentReady(summary)
-            }
-            engineStatus = "اكتمل التقييم المحلي وحُفظ ملخص الإجابات ضمن بيانات البلاغ."
-            speakLocal("$response انتهت الأسئلة. تم تسجيل إجاباتك وإضافتها إلى ملخص البلاغ.", startListeningAfter = false)
+            finishAssessment("$response انتهى التقييم. تم تسجيل إجاباتك وإضافتها إلى ملخص البلاغ.")
         }
     }
 
@@ -143,21 +195,27 @@ fun FirstAidAssistantDialog(
             }
         }
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) = Unit
+            override fun onStart(utteranceId: String?) {
+                if (utteranceId?.startsWith("mimo-medic-") == true) mainHandler.post { speaking = true }
+            }
             override fun onDone(utteranceId: String?) {
                 if (utteranceId?.startsWith("mimo-medic-") == true) {
                     mainHandler.postDelayed({
+                        speaking = false
                         if (!completed && transcriber != null) {
                             listeningGate.set(true)
                             listening = true
-                            engineStatus = "أستمع لإجابتك... تحدث الآن."
+                            engineStatus = "انتهى السؤال. أستمع الآن — أجب بصوتك."
                         }
-                    }, 350L)
+                    }, 900L)
                 }
             }
             override fun onError(utteranceId: String?) {
                 mainHandler.post {
-                    engineStatus = "تعذر تشغيل الصوت المحلي؛ يمكنك قراءة السؤال والضغط على زر الاستماع."
+                    speaking = false
+                    listeningGate.set(false)
+                    listening = false
+                    engineStatus = "تعذر تشغيل الصوت المحلي؛ اقرأ السؤال ثم اضغط أجب صوتيًا."
                 }
             }
         })
@@ -212,10 +270,20 @@ fun FirstAidAssistantDialog(
             }
             transcriber = speech
             speech.start()
-            engineStatus = "المساعد المحلي جاهز. سأطرح عليك أسئلة قصيرة عن حالتك."
-            speakLocal(currentPrompt)
+            engineStatus = "المساعد المحلي جاهز. انتظر حتى ينتهي السؤال ثم أجب."
+            if (ttsReady) {
+                firstPromptPending = false
+                speakLocal(currentPrompt)
+            }
         } catch (error: Exception) {
             engineStatus = "تعذر تهيئة Moonshine المحلي: ${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+
+    LaunchedEffect(ttsReady, transcriber) {
+        if (ttsReady && transcriber != null && firstPromptPending && !completed) {
+            firstPromptPending = false
+            speakLocal(currentPrompt)
         }
     }
 
@@ -237,7 +305,7 @@ fun FirstAidAssistantDialog(
                 Spacer(Modifier.height(12.dp))
                 ElevatedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (completed) "اكتمل التقييم" else "سؤال ${(currentQuestion + 1).coerceAtMost(MEDIC_QUESTIONS.size)} من ${MEDIC_QUESTIONS.size}", style = MaterialTheme.typography.labelLarge)
+                        Text(if (completed) "اكتمل التقييم" else "السؤال ${currentQuestion + 1}", style = MaterialTheme.typography.labelLarge)
                         Text(if (completed) "تم تسجيل حالة المصاب." else currentPrompt, style = MaterialTheme.typography.titleMedium)
                         if (lastTranscript.isNotBlank()) {
                             Text("آخر ما تم فهمه: $lastTranscript", style = MaterialTheme.typography.bodyMedium)
@@ -246,11 +314,11 @@ fun FirstAidAssistantDialog(
                             Button(onClick = { micPermission.launch(Manifest.permission.RECORD_AUDIO) }) { Text("السماح بالميكروفون") }
                         } else {
                             Button(
-                                enabled = !completed && transcriber != null,
+                                enabled = !completed && !speaking && transcriber != null,
                                 onClick = {
                                     listeningGate.set(true)
                                     listening = true
-                                    engineStatus = "أستمع الآن... أجب بصوت واضح."
+                                    engineStatus = "أستمع الآن... أجب عن السؤال الظاهر فقط."
                                 }
                             ) { Text(if (listening) "جارٍ الاستماع..." else "أجب صوتيًا") }
                         }
@@ -281,7 +349,7 @@ fun FirstAidAssistantDialog(
                     OfflineFirstAidCard("إذا كان المصاب فاقد الوعي لكنه يتنفس، راقب التنفس ولا تعطِه طعامًا أو شرابًا.")
                     OfflineFirstAidCard("لا تقدم طعامًا أو شرابًا لشخص فاقد الوعي أو يعاني صعوبة في البلع.")
                 }
-                Text("التقييم إرشادي وليس تشخيصًا. إرسال الاستغاثة لا يتوقف على إجاباتك.", style = MaterialTheme.typography.bodySmall)
+                Text("ميمو ينتظر انتهاء نطق كل سؤال قبل الاستماع، ويغيّر أسئلة المتابعة حسب إجابتك. التقييم إرشادي وليس تشخيصًا، وإرسال الاستغاثة لا يتوقف على إجاباتك.", style = MaterialTheme.typography.bodySmall)
             }
         }
     }
