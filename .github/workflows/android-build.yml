@@ -5,14 +5,6 @@ on:
     branches: [ "main", "android/**", "release/**" ]
   pull_request:
     branches: [ "main" ]
-  workflow_dispatch:
-    inputs:
-      build_vosk_lab:
-        description: "Build the isolated Vosk diagnostic app (not part of MIMO Guardian)"
-        required: false
-        default: false
-        type: boolean
-
 concurrency:
   group: android-build-${{ github.ref }}
   cancel-in-progress: true
@@ -51,28 +43,4 @@ jobs:
         with:
           name: mimo-guardian-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-
-  vosk-lab:
-    if: github.event_name == 'workflow_dispatch' && inputs.build_vosk_lab == true
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.9"
-      - name: Build standalone Vosk diagnostic APK
-        run: gradle --no-daemon --stacktrace -p vosk-lab :app:assembleDebug
-      - name: Upload Vosk Lab APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: mimo-vosk-speaker-lab-debug-apk
-          path: vosk-lab/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
