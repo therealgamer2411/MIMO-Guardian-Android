@@ -165,7 +165,7 @@ class VoiceDistressEngine(
                         speakerSpeechModel = Model(speakerSpeechModelPath)
                         speakerModel = SpeakerModel(speakerModelPath)
                         if (running.get() && enrollmentMode) {
-                            onStatus("الميكروفون جاهز. تحدث الآن؛ يتم تجهيز بصمتك محليًا.")
+                            onStatus("الميكروفون جاهز. تحدث الآن لمدة 6 ثوانٍ متصلة قدر الإمكان؛ يتم تجهيز بصمتك محليًا.")
                         }
                     } catch (error: Exception) {
                         if (running.get() && enrollmentMode) {
@@ -177,7 +177,7 @@ class VoiceDistressEngine(
             }
             onStatus(
                 when {
-                    enroll -> "الميكروفون يعمل. نحتاج عينة صوتية واحدة مدتها 4 ثوانٍ."
+                    enroll -> "الميكروفون يعمل. نحتاج عينة صوتية واحدة مدتها 6 ثوانٍ."
                     pipeline.acousticAvailable -> "المراقبة تعمل محليًا: فهم الكلام وتحليل الأصوات من ميكروفون واحد."
                     else -> "المراقبة تعمل محليًا عبر فهم الكلام؛ مصنف الأصوات غير متاح حاليًا."
                 }
@@ -335,8 +335,8 @@ class VoiceDistressEngine(
             }
 
             if (enrollmentAudioBuffer.size >= MIN_ENROLLMENT_AUDIO_SAMPLES) {
-                // This is one bounded recording, not an endless sequence of samples.
-                // Stop after the first four-second take and process it off the capture thread.
+                // This is one bounded six-second recording, not an endless sequence of samples.
+                // Stop after the first six-second take and process it off the capture thread.
                 enrollmentCaptureFinished.set(true)
                 if (enrollmentVoicedSamples >= MIN_ENROLLMENT_VOICED_SAMPLES &&
                     enrollmentVoicedFrames >= MIN_ENROLLMENT_VOICED_FRAMES
@@ -353,7 +353,7 @@ class VoiceDistressEngine(
         }
 
         if (rejectedSilentWindow) {
-            onStatus("لم تكن الأربع ثواني واضحة بما يكفي. انتهى التسجيل؛ اضغط إعادة المحاولة وسجّل مرة واحدة بصوتك الطبيعي.")
+            onStatus("لم تكن عينة الست ثواني واضحة بما يكفي. انتهى التسجيل؛ اضغط إعادة المحاولة وسجّل مرة واحدة بصوتك الطبيعي.")
             runCatching { executor.execute {
                 runCatching { sharedAudio?.stop() }
                 onListeningChanged(false)
