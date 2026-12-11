@@ -79,7 +79,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             ACTION_MANUAL_SOS -> publishManualSos()
             ACTION_RESOLVE_INCIDENT -> resolveActiveIncident()
             ACTION_DISABLE_FALL -> stopFallMonitoring()
-            ACTION_ENROLL_VOICE -> startVoicePipeline(true)
+            ACTION_ENROLL_VOICE -> startVoicePipeline(false)
             ACTION_ENABLE_VOICE -> startVoicePipeline(false)
             ACTION_DISABLE_VOICE -> stopVoicePipeline()
             ACTION_ENABLE_FALL -> {
@@ -339,16 +339,9 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 }
                 updateServiceNotification(status)
             },
-            onEnrolled = {
-                runtimePrefs().edit().putBoolean(KEY_VOICE_ENROLLED, true).putBoolean(KEY_VOICE_ENABLED, false).apply()
-                updateServiceNotification("اكتمل تسجيل بصمة صوت صاحب الحساب. تبدأ المراقبة الصوتية الآن.")
-                startVoicePipeline(false)
-            },
+            onEnrolled = {},
             onOwnerDistress = { phrase, score ->
-                updateServiceNotification(
-                    if (score >= 0.55f) "تم التعرف على الاستغاثة وتطابق بصمة الصوت — جارٍ إنشاء البلاغ"
-                    else "تم التعرف على الاستغاثة دون اشتراط تطابق البصمة — جارٍ إنشاء البلاغ"
-                )
+                updateServiceNotification("تم التعرف على عبارة استغاثة عبر Moonshine — جارٍ إنشاء طلب المساعدة")
                 publishVoiceDistress(phrase, score)
             },
             onListeningChanged = { listening ->
@@ -368,7 +361,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             try {
                 val models = VoiceModelInstaller(applicationContext).ensureInstalled { updateServiceNotification(it) }
                 voiceEngine?.start(models.moonshineModelRootPath, models.speakerSpeechModelPath, models.speakerModelPath, enroll)
-                runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, !enroll).apply()
+                runtimePrefs().edit().putBoolean(KEY_VOICE_ENABLED, true).apply()
             } catch (error: Exception) {
                 runtimePrefs().edit()
                     .putBoolean(KEY_VOICE_ENABLED, false)
