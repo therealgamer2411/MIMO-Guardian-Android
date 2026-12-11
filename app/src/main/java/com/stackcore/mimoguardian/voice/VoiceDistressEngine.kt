@@ -4,9 +4,6 @@ import ai.moonshine.voice.JNI
 import ai.moonshine.voice.TranscriptLine
 import android.content.Context
 import org.json.JSONObject
-import org.vosk.Model
-import org.vosk.Recognizer
-import org.vosk.SpeakerModel
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -17,7 +14,7 @@ import kotlin.math.sqrt
 
 /**
  * Live Arabic ASR is performed by Moonshine Tiny Streaming on-device.
- * Vosk is used only to derive a local speaker vector from completed audio segments.
+ * ECAPA-TDNN derives local speaker embeddings; Moonshine handles Arabic streaming ASR.
  */
 class VoiceDistressEngine(
     context: Context,
@@ -76,9 +73,7 @@ class VoiceDistressEngine(
                 Thread(runnable, "mimo-speaker-verify").apply { isDaemon = true }
             }
             worker = executor
-            // During enrollment, open the microphone first. Loading the native Vosk
-            // models can take several seconds on mid-range phones, so do it on the
-            // speaker worker while PCM capture is already running.
+            // During enrollment, initialize ECAPA on the speaker worker while microphone capture is prepared.
             if (!enroll) {
                 ecapaEmbedder = EcapaSpeakerEmbedder(appContext)
             }
@@ -156,22 +151,6 @@ class VoiceDistressEngine(
             running.set(true)
             pipeline.start()
             onListeningChanged(true)
-            if (enroll) {
-                executor.execute {
-                    try {
-                        speakerSpeechModel = Model(speakerSpeechModelPath)
-                        speakerModel = SpeakerModel(speakerModelPath)
-                        if (running.get() && enrollmentMode) {
-                            onStatus("الميكروفون جاهز. تحدث بشكل طبيعي، ثم أوقف التسجيل عندما تنتهي. سيحلل Vosk العينة كاملة.")
-                        }
-                    } catch (error: Exception) {
-                        if (running.get() && enrollmentMode) {
-                            onStatus("تعذر تحميل نموذج بصمة الصوت: ${error.message ?: "خطأ غير معروف"}")
-                            stop()
-                        }
-                    }
-                }
-            }
             onStatus(
                 when {
                     enroll -> "الميكروفون يعمل. سجّل صوتك بشكل طبيعي ثم أوقف التسجيل؛ لن نحذف أجزاء من العينة."
@@ -202,7 +181,7 @@ class VoiceDistressEngine(
         val executor = worker
         worker = null
         if (executor != null) {
-            // Let any in-flight speaker extraction finish before releasing native Vosk handles.
+            // Let any in-flight speaker extraction finish before releasing the ONNX Runtime session.
             runCatching { executor.execute { releaseSpeakerModels() } }
             executor.shutdown()
         } else {
@@ -212,7 +191,7 @@ class VoiceDistressEngine(
 
     /**
      * Called only by the explicit Stop button (or the 30-second safety limit).
-     * The complete WAV is finalized first; Vosk receives the whole finished take.
+     * The complete WAV is finalized first; ECAPA receives the whole finished take.
      */
     fun finishEnrollmentRecording() {
         if (!enrollmentMode || !running.get()) return
@@ -292,7 +271,7 @@ class VoiceDistressEngine(
     }
 
     /**
-     * Collect microphone PCM on the capture callback, but schedule expensive Vosk
+     * Collect microphone PCM on the capture callback, but schedule expensive ECAPA
      * inference only once a complete window is available. This avoids queuing hundreds
      * of tiny frame tasks behind a multi-second native inference call.
      */
@@ -441,9 +420,9 @@ class VoiceDistressEngine(
     companion object {
         private const val SAMPLE_RATE = 16_000f
         private const val MIN_DISTRESS_AUDIO_SAMPLES = 8_000
-        // Keep the full user recording. Only the Vosk speaker-frame threshold determines whether the embedding can be accepted.
+        // Keep the full user recording; ECAPA validates whether the complete sample is usable.
         private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 48_000 // minimum safety length: 3 seconds at 16 kHz; the full take is analyzed
-        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 0 // Vosk speaker frames, not an app-side duration estimate, decide voice sufficiency
+        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 0 // ECAPA validates the complete recording; do not infer sufficiency from frame count
         private const val MIN_ENROLLMENT_VOICED_FRAMES = 0
         private const val MIN_ENROLLMENT_VOICE_RMS = 0.010f
         private const val MIN_ENROLLMENT_VOICE_PEAK = 0.025f
