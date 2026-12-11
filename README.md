@@ -4,7 +4,7 @@
 
 MIMO Guardian تطبيق Android أصلي مبني باستخدام Kotlin وJetpack Compose. يهدف إلى توفير أكثر من مسار مستقل لطلب المساعدة، مع حفظ البلاغ محليًا ومحاولة تمريره إلى الأجهزة القريبة، ثم إلى خدمة الإبلاغ السحابية عند توافر الإنترنت.
 
-[الشرح التقني الكامل بالعربية](docs/PROJECT_OVERVIEW_AR.md) · [الموجز التنفيذي](docs/MINISTER_BRIEF_AR.md) · [خطة اختبار الأجهزة](docs/DEVICE_VALIDATION_PLAN.md)
+[الشرح التقني الكامل بالعربية](docs/PROJECT_OVERVIEW_AR.md) · [الموجز التنفيذي](docs/MINISTER_BRIEF_AR.md) · [خطة اختبار الأجهزة](docs/DEVICE_VALIDATION_PLAN.md) · [حالة المستودع وأدلة البناء](docs/REPOSITORY_STATUS_AR.md) · [سياسة محركات الصوت](docs/VOICE_MODEL_POLICY_AR.md)
 
 [![Android build](https://github.com/therealgamer2411/MIMO-Guardian-Android/actions/workflows/android-build.yml/badge.svg?branch=main)](https://github.com/therealgamer2411/MIMO-Guardian-Android/actions/workflows/android-build.yml)
 
@@ -30,7 +30,7 @@ MIMO Guardian تطبيق Android أصلي مبني باستخدام Kotlin وJet
 - لا يحتاج المستخدم إلى تنزيل نموذج صوت منفصل بعد تثبيت APK.
 - لا ينفذ الإصدار الحالي مطابقة بصمة صوت أو تحققًا من هوية المتحدث. يتعرف Moonshine على الكلام، ثم تتم مطابقة النص مع قائمة عبارات استغاثة محددة.
 
-راجع [تفاصيل مسار الصوت وحدوده](docs/VOICE_DISTRESS_PIPELINE_AR.md).
+راجع [تفاصيل مسار الصوت وحدوده](docs/VOICE_DISTRESS_PIPELINE_AR.md). مشروع `vosk-lab/` مختبر تشخيصي مستقل لا يدخل في محرك الصوت أو APK التطبيق الأساسي؛ راجع [سياسة محركات الصوت](docs/VOICE_MODEL_POLICY_AR.md).
 
 ## التقنية والبناء
 
