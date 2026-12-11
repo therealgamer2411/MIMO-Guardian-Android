@@ -341,7 +341,7 @@ class VoiceDistressEngine(
                 if (enrollmentVoicedSamples >= MIN_ENROLLMENT_VOICED_SAMPLES &&
                     enrollmentVoicedFrames >= MIN_ENROLLMENT_VOICED_FRAMES
                 ) {
-                    sample = FloatArray(MIN_ENROLLMENT_AUDIO_SAMPLES) { enrollmentAudioBuffer[it] }
+                    sample = enrollmentAudioBuffer.toFloatArray()
                     enrollmentExtractionPending = true
                 } else {
                     rejectedSilentWindow = true
@@ -475,15 +475,22 @@ class VoiceDistressEngine(
             var rejection = "لم يُرجع Vosk حقل spk في نتيجة المقطع"
             for (json in resultJson) {
                 val parsed = runCatching { JSONObject(json) }.getOrNull() ?: continue
-                val values = parsed.optJSONArray("spk") ?: continue
-                sawSpeakerField = true
+                // Vosk only emits spk + spk_frames when its internal speaker
+                // extractor has enough non-silence frames (MIN_SPK_FEATS = 50).
+                // Check that evidence first; never infer frame count from recording duration.
                 val frames = parsed.optInt("spk_frames", -1)
-                if (values.length() < MIN_VECTOR_SIZE) {
-                    rejection = "طول متجه Vosk هو " + values.length() + " قيمة فقط"
+                if (frames < minimumFrames) {
+                    rejection = if (frames < 0) {
+                        "Vosk لم يصدر spk_frames؛ لم تتوفر أدلة كافية لاستخراج بصمة أو تعذر حسابها"
+                    } else {
+                        "spk_frames=" + frames + "، والحد الأدنى " + minimumFrames
+                    }
                     continue
                 }
-                if (frames < minimumFrames) {
-                    rejection = "spk_frames=" + frames + "، والحد الأدنى " + minimumFrames
+                val values = parsed.optJSONArray("spk") ?: continue
+                sawSpeakerField = true
+                if (values.length() < MIN_VECTOR_SIZE) {
+                    rejection = "طول متجه Vosk هو " + values.length() + " قيمة فقط"
                     continue
                 }
                 val vector = FloatArray(values.length()) { values.optDouble(it, Double.NaN).toFloat() }
