@@ -1,41 +1,73 @@
-# MIMO Guardian — Voice Distress Pipeline
+# MIMO Guardian — مسار الاستغاثة الصوتية
 
-## Current Android implementation
+## الحالة في الإصدار الحالي
 
-- **Moonshine Arabic Tiny Streaming** performs live Arabic speech-to-text locally on the phone.
-- Vosk is **not** used to recognize distress words. The Vosk Arabic acoustic model and Vosk speaker model are used only to extract a speaker vector from a completed audio segment after Moonshine recognizes a possible distress phrase.
-- The APK bundles the model assets. On first use, the app copies/extracts them into its private app storage; the user does not download a separate model after installation.
-- Voice enrollment collects at least four separate natural speech samples, each long enough to produce a usable speaker vector (the UI asks for about 4–5 seconds per sample).
-- The owner template is averaged and encrypted with AES-GCM using a key held by Android Keystore.
-- During monitoring, Moonshine transcribes continuously. Vosk speaker extraction runs only for completed candidate distress utterances, not every ordinary sentence.
-- A `VOICE_DISTRESS` incident is eligible only when a supported distress phrase is recognized and the extracted speaker vector reaches the configured owner-similarity threshold.
-- Raw microphone audio and speaker vectors are not included in the cloud dispatch payload.
+يعتمد التطبيق الرئيسي على **Moonshine Arabic Tiny Streaming** فقط للتعرف على الكلام العربي المتدفق على الهاتف.
 
-## Device setup
+1. يهيئ التطبيق ملفات Moonshine المحلية من أصول APK.
+2. يبدأ `MicTranscriber` باللغة العربية وبنية Tiny Streaming.
+3. يعرض التطبيق النص الجزئي أثناء الاستماع.
+4. عند اكتمال مقطع صوتي، يطبع النص ويزيل التشكيل وبعض اختلافات كتابة الهمزات والتاء المربوطة والألف المقصورة.
+5. يقارن النص بقائمة محددة من عبارات الاستغاثة العربية والإنجليزية.
+6. عند التطابق، ينشئ مسار استغاثة صوتية مع فترة تهدئة لمنع تكرار البلاغات المتقاربة.
 
-1. Grant microphone permission while the app is visible.
-2. Choose **تسجيل صوت صاحب الحساب** and speak four different natural sentences, approximately 4–5 seconds each. Wait for the app to confirm every sample and completed enrollment.
-3. Enable **تشغيل المراقبة**. Android displays an ongoing foreground-service notification while the microphone is active.
-4. For a controlled test, speak a supported phrase such as **الحقوني** or **ساعدوني**. A phrase from another speaker should fail the current owner-vector comparison.
+أمثلة العبارات التي يتعرف عليها المسار الحالي: «الحقوني»، «الحقني»، «ساعدوني»، «ساعدني»، «انقذوني»، «نجدة»، «أنا في خطر»، «محتاج مساعدة»، «مش قادر»، «اسعفوني»، «الاسعاف»، وعبارات مثل SOS وHelp وEmergency.
 
-## Model and biometric caveats
+## ما الذي لا يفعله الإصدار الحالي؟
 
-- The embedded Moonshine Arabic model supports Arabic streaming transcription, but its published benchmark is not an Egyptian-dialect guarantee. Recognition of Egyptian colloquial speech must be measured on target phones in realistic noise.
-- The current owner-match threshold in `VoiceDistressEngine` is **0.55**. This is a provisional engineering threshold, not a validated biometric operating point. It must be calibrated using genuine-owner, other-speaker, noisy-audio, replay, and voice-clone samples before any public safety claim.
-- Speaker embeddings alone do not provide robust liveness or replay resistance. A recording or high-quality voice clone may spoof a voice comparison. Do not describe the voiceprint as unspoofable identity proof.
-- Android/OEM battery management, force-stop, microphone privacy controls, foreground-service policy, and device reboot can interrupt background capture. A visible foreground notification indicates that the service is running; it does not guarantee uninterrupted monitoring in every device state.
-- The user must be able to trigger manual SOS or fall SOS without voice enrollment, microphone permission, or a successful speaker match.
+- **Vosk ليس محرك التعرف على الكلام في التطبيق الرئيسي.**
+- لا يُحمّل محرك الاستغاثة الحالي نموذج Vosk أو نموذج متحدث أو ONNX.
+- لا ينشئ الإصدار الحالي بصمة صوت لصاحب الحساب ولا يتحقق من هوية المتحدث قبل إطلاق الاستغاثة الصوتية.
+- لا يمثل Moonshine نظام فهم لغوي عام أو محادثة حرة؛ المسار الحالي هو تعرف على الكلام ثم مطابقة لعبارات استغاثة محددة.
+- لا تضمن مطابقة العبارة وحدها خلو البلاغ من الإنذارات الخاطئة؛ يلزم اختبارها في بيئات حقيقية.
 
-## Independent emergency triggers
+توجد بعض ملفات برمجية تاريخية/مساندة مرتبطة بتجارب البصمة الصوتية، لكنها ليست جزءًا من مسار `VoiceDistressEngine` المستخدم حاليًا. ولا ينبغي وصف البصمة الصوتية بأنها ميزة فعالة في هذا الإصدار.
 
-MIMO Guardian has three separate SOS paths:
+## تضمين النموذج
 
-1. **Manual SOS:** the user taps the SOS control. It does not require microphone access or voice enrollment.
-2. **Possible fall / unconscious user:** the accelerometer + gyroscope fall pipeline checks a free-fall → impact → post-impact stillness sequence and opens a 20-second audible/vibration cancellation window. It does not require speech recognition or an enrolled voiceprint.
-3. **Spoken distress:** Moonshine recognizes a configured distress phrase, then Vosk extracts the speaker vector and the app compares it with the enrolled owner template. The biometric gate applies only to this spoken trigger.
+- ملفات Moonshine الثمانية تُجلب أثناء بناء APK من مصدر النموذج وتُتحقق أحجامها وCRC32C.
+- حجم الملفات الإجمالي يقارب 32.35 MB.
+- يضم APK الأصول؛ وعند أول استخدام ينسخها `VoiceModelInstaller` إلى مساحة التطبيق الخاصة.
+- لا ينفذ الهاتف تنزيلًا شبكيًا للنموذج بعد التثبيت.
+- يحتاج بناء نسخة من المصدر إلى اتصال إنترنت لجلب الأصول إذا لم تكن مخزنة في Gradle build cache.
 
-The fall detector is a sensor heuristic, not a medical diagnosis. Sensitivity, false-positive rate, and missed-fall rate require field validation on multiple phone models and safe controlled movements. A phone not being carried, unavailable sensors, a dead battery, force-stop, or OS restrictions can prevent detection.
+## مساعد الإسعافات الأولية الصوتي
 
-## End-to-end validation still required
+يستخدم المساعد المحلي Moonshine للتعرف على إجابات المستخدم، ويستخدم Android TextToSpeech لقراءة الأسئلة والإرشادات. يتضمن التقييم أسئلة أولية عن:
+- الوعي والاستجابة.
+- التنفس الطبيعي.
+- النزيف الشديد.
+- الألم الشديد.
+- القدرة على الحركة.
+- أعراض أو إصابات أخرى.
 
-The Android project has unit tests for core logic, but a passing unit-test suite does not establish real-world emergency delivery. Test voice recognition, owner matching, fall cancellation, audible alert behavior, Bluetooth/Wi-Fi recovery, multi-hop relay between physical phones, cloud endpoint acceptance, email delivery, and dashboard display separately. A server accepting a request does not prove that a person or emergency service received or acted on it.
+بعد انتهاء قراءة السؤال يبدأ الاستماع تلقائيًا. إذا لم تُلتقط إجابة، ينتظر النظام 12 ثانية ثم يعيد السؤال مرة واحدة؛ وإذا لم يصل رد بعد المحاولة الثانية، يسجل عدم وجود إجابة صوتية وينهي التقييم برسالة إرشادية تطلب من المرافق التحقق من الوعي والتنفس وطلب المساعدة الطارئة. هذا لا يشخّص فقدان الوعي ولا يغني عن التقييم الطبي.
+
+## مسارات الاستغاثة مستقلة
+
+1. **الاستغاثة اليدوية:** تبدأ من تحكم المستخدم ولا تعتمد على الميكروفون أو Moonshine.
+2. **السقوط المحتمل:** يعتمد على مستشعرات الحركة ومرحلة تأكيد/إلغاء؛ لا يحتاج إلى كلام أو نموذج صوتي.
+3. **الاستغاثة المنطوقة:** تعتمد على تعرف Moonshine على عبارة من القائمة المحددة. لا يوجد في هذا المسار تحقق بيومتري من المتحدث في الإصدار الحالي.
+
+وبالتالي، عدم قدرة الشخص على الكلام لا ينبغي أن تمنعه من الاستفادة من الاستغاثة اليدوية أو مسار اكتشاف السقوط، إذا كانت هذه الوظائف مفعلة وظروف الهاتف تسمح بها.
+
+## خارطة التطوير الصوتي
+
+- توسيع عبارات الاستغاثة وتقييم الصيغ العامية المصرية.
+- قياس Word Error Rate ومعدل اكتشاف الاستغاثة ومعدل الإنذارات الخاطئة على مجموعة صوتية ممثلة، وبموافقة أصحاب التسجيلات.
+- تحسين تحمل الضوضاء والمسافة واختلاف الميكروفونات.
+- تحسين إدارة حالات عدم الرد والتوقف المفاجئ للميكروفون.
+- دراسة إضافة تحقق اختياري من المتحدث في المستقبل فقط بعد اختيار نموذج مناسب واختباره، مع عدم جعله شرطًا للاستغاثة اليدوية أو السقوط.
+- تطوير المساعد الإسعافي بمحتوى يراجعه مختصون، واختبار وضوح الأسئلة والإرشادات.
+
+## الخصوصية والقيود
+
+- لا يرسل مسار التعرف الصوتي ملفات الصوت الخام إلى واجهة الإبلاغ وفق التنفيذ الحالي.
+- قد يتوقف الاستماع بسبب سحب إذن الميكروفون أو إعدادات الخصوصية أو قيود النظام أو سياسات البطارية أو الإيقاف القسري.
+- إشعار الخدمة الأمامية يعني أن الخدمة بدأت، ولا يضمن استمرارها في كل ظروف Android.
+- لا تُستخدم نتائج Moonshine كتشخيص طبي أو دليل موثوق على هوية المتحدث.
+- يجب إجراء اختبارات فعلية على أجهزة متعددة، وبلهجات ودرجات ضوضاء مختلفة، قبل أي ادعاء بمستوى دقة أو اعتمادية محدد.
+
+## مشروع Vosk Lab المنفصل
+
+المجلد `vosk-lab/` تطبيق Android تشخيصي مستقل لتقييم تجربة Vosk السابقة. له Application ID منفصل، ولا يعتمد عليه التطبيق الرئيسي ولا يضمّن نموذجه في APK الأساسي. وجوده في المستودع لا يعني أن Vosk مستخدم في MIMO Guardian.
