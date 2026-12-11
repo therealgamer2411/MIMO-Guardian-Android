@@ -1,43 +1,48 @@
-# MIMO Guardian Android
+# MIMO Guardian Android — حالة البناء والهندسة
 
-This Android application is developed in its own repository, separate from the original hackathon submission.
-The original MIMO-Guardian repository and its existing `test.html` development branch are not modified.
+هذا المستودع هو تطبيق Android أصلي مستقل لمشروع MIMO Guardian، مبني باستخدام Kotlin وJetpack Compose. المرجع الوظيفي المحدث وحالة الميزات وحدودها موثقان في [الشرح التقني الشامل](docs/PROJECT_OVERVIEW_AR.md).
 
-## Product principles
+## الأساس البرمجي الحالي
 
-- Android-native Kotlin application; phone-only, no wearable dependency.
-- Offline-first emergency propagation; internet is an optional bridge, never a prerequisite for local relay.
-- Every participating installation may receive an informational nearby-emergency notification and automatically relay authenticated packets.
-- The receiving user is not asked to accept, reject, or manage an emergency for relay to continue.
-- Emergency identity remains stable across hops. Location updates are versioned and timestamped; stale updates must never replace newer fixes.
-- Sensitive victim details are encrypted for authorized recipients. Relay nodes should carry the minimum routing envelope needed to propagate an alert.
-- No claim of medical-grade detection or guaranteed rescue.
+- Kotlin + Jetpack Compose وMaterial 3.
+- Room لتخزين البلاغات وحالة التمرير محليًا.
+- مسارات مستقلة للاستغاثة اليدوية، والسقوط المحتمل، والاستغاثة الصوتية.
+- Moonshine Arabic Tiny Streaming للتعرف المحلي على الكلام.
+- Google Nearby Connections مع استراتيجية P2P Cluster.
+- طبقة توجيه تطبيقية لتخزين البلاغات وإعادة تمريرها ومنع التكرار.
+- مكونات توقيع والتحقق من مغلفات البلاغات، ومفاتيح/بصمات جهات الاتصال.
+- خدمة Android أمامية لتشغيل الاتصال والمراقبة التي يفعّلها المستخدم.
+- اختبارات وحدة للمنطق الأساسي.
 
-## Current foundation
+## حدود تقنية يجب الحفاظ على وضوحها
 
-- Compose application shell.
-- Emergency packet model with stable SOS ID, expiry, hop limit, status, and versioned location.
-- In-memory relay/deduplication store.
-- Unit tests for first receipt, duplicate suppression, location ordering, and expiry.
-- GitHub Actions workflow for debug APK build and JVM unit tests.
+- Google Nearby Connections ليست معيار Bluetooth SIG Mesh.
+- وجود منطق ترحيل متعدد القفزات واختبار محاكاة لا يثبت نجاحه بين هواتف فعلية.
+- محرك الاستغاثة الصوتية في التطبيق الرئيسي Moonshine-only؛ لا يستخدم Vosk أو نموذج متحدث ولا ينفذ تحققًا من بصمة صاحب الهاتف.
+- مجلد `vosk-lab/` تجربة تشخيصية مستقلة ولا يدخل في APK الأساسي.
+- مكونات التشفير لا تعني أن تدفق التشفير الطرفي للمستلمين مكتمل ما لم يتم دمج تبادل المفاتيح واختباره.
+- توقيع المفتاح يثبت سلامة الرسالة وارتباطها بمفتاح، ولا يثبت الهوية المدنية.
+- اكتشاف السقوط استدلالي ويحتاج معايرة وقياسًا ميدانيًا.
 
-## Next implementation milestones
+## البناء والتحقق
 
-1. Android sensor collection and permission/runtime capability checks.
-2. Durable Room-backed emergency inbox and relay queue.
-3. Cryptographic identity, signed packets, encrypted recipient payloads, replay protection.
-4. Nearby transport adapter and device discovery.
-5. Multi-hop routing, acknowledgements, retries, and bounded store-and-forward.
-6. Foreground service and Android-version-specific background behavior.
-7. Emergency notifications and privacy-preserving proximity presentation.
-8. Location acquisition and sequenced updates.
-9. Guardian detection pipeline ported from the existing JS implementation with parity fixtures.
-10. Multi-device field testing and battery profiling.
+يتطلب المشروع JDK 17 وGradle 8.9. أوامر البناء:
 
-## Important transport constraint
+```bash
+gradle --no-daemon :app:assembleDebug
+gradle --no-daemon :app:testDebugUnitTest
+```
 
-A multi-hop mesh is an application-level routing protocol built on top of available peer-to-peer links. A transport SDK that connects nearby devices does not, by itself, guarantee multi-hop routing, background availability, or delivery. These must be implemented and verified separately.
+يُجلب نموذج Moonshine أثناء بناء APK إذا لم يكن متاحًا في cache، ثم تُضمّن أصوله داخل التطبيق. ينفذ GitHub Actions بناء APK الأساسي واختبارات الوحدة. مشروع Vosk Lab لا يُبنى تلقائيًا؛ يمكن اختياره يدويًا من workflow_dispatch.
 
-## Build
+## أولويات ما قبل تجربة ميدانية
 
-The GitHub Actions workflow uses JDK 17 and Gradle 8.9 to build the debug APK and run unit tests. No signing key is committed. A debug APK is not a production release.
+1. اختبار الاستغاثة اليدوية والصوتية والسقوط على أجهزة فعلية.
+2. اختبار Bluetooth-only وWi-Fi-assisted واكتشاف الأجهزة.
+3. إثبات التمرير A→B→C على ثلاثة هواتف فعلية.
+4. قياس الإنذارات الخاطئة ودقة Moonshine على لهجات وبيئات ضوضاء ممثلة.
+5. اختبار الخدمة الأمامية والبطارية وإعادة التشغيل وقيود الشركات المصنعة.
+6. استكمال تجربة جهات الاتصال الموثوقة وتشفير تفاصيل المستلمين.
+7. مراجعة الخصوصية والأمان ومحتوى الإسعافات الأولية.
+
+لا يعتبر Debug APK إصدارًا موقعًا للنشر. ولا يوصى بتشغيل بلاغات طوارئ حقيقية أو ربط الخدمة بجهات إنقاذ قبل موافقات واختبارات واعتمادات مناسبة.
