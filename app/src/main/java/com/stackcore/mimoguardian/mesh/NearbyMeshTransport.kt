@@ -84,6 +84,14 @@ class NearbyMeshTransport(
 
     private val discoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
+            // Both phones advertise and discover at the same time. If both call
+            // requestConnection, the connection can race and fail on both sides.
+            // Give each pair one deterministic initiator using per-install endpoint names.
+            if (info.endpointName == endpointName) return
+            if (info.endpointName.isNotBlank() &&
+                endpointName.compareTo(info.endpointName, ignoreCase = true) > 0
+            ) return
+
             val shouldRequest = synchronized(connectedEndpoints) {
                 if (endpointId in connectedEndpoints || endpointId in pendingEndpoints ||
                     connectedEndpoints.size + pendingEndpoints.size >= MAX_PEERS
