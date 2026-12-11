@@ -130,7 +130,15 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             authenticator = authenticator,
             trustedContacts = guardianApp.trustedContactRepository,
             broadcast = { bytes -> if (::transport.isInitialized) transport.sendToAll(bytes) },
-            onFirstAlert = { packet -> showEmergencyRelayNotification(packet) },
+            onFirstAlert = { packet ->
+                showEmergencyRelayNotification(packet)
+                // A phone that receives an offline-relayed SOS can act as the internet gateway.
+                // The SOS ID is preserved so the dispatch backend can correlate relay deliveries.
+                dispatchCloudReport(
+                    packet,
+                    "Emergency received from a nearby Guardian device and accepted for relay. SOS ID: ${packet.sosId}."
+                )
+            },
             onRejected = { message -> updateServiceNotification("تعذر تمرير رسالة: $message") }
         )
         transport = NearbyMeshTransport(
@@ -512,7 +520,11 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 activeIncident = packet
                 startIncidentLocationTracking()
                 dispatchCloudReport(packet, "Manual SOS activated by the user. The emergency packet is also being relayed over the nearby MIMO Mesh.")
-                updateServiceNotification("تم إنشاء استغاثة يدوية — جارٍ تحديث الموقع والإبلاغ السحابي عند توفر الإنترنت")
+                val nearbyCount = if (::transport.isInitialized) transport.connectedPeerCount() else 0
+                updateServiceNotification(
+                    if (nearbyCount > 0) "تم إنشاء البلاغ — جارٍ تمريره إلى ${nearbyCount} جهاز قريب، مع محاولة الإبلاغ السحابي."
+                    else "تم حفظ البلاغ على الهاتف — سيُمرر تلقائيًا عند اتصال هاتف قريب. يلزم تشغيل شبكة MIMO Guardian على الهاتف الآخر."
+                )
             } else updateServiceNotification("تعذر إنشاء الاستغاثة اليدوية")
             } finally {
                 releaseIncidentPublication()
@@ -930,7 +942,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         private const val SERVICE_NOTIFICATION_ID = 4101
         private const val FALL_NOTIFICATION_ID = 4102
         private const val FALL_CONFIRMATION_WINDOW_MS = FallCountdownRecovery.CONFIRMATION_WINDOW_MS
-        private const val RELAY_RETRY_INTERVAL_MS = 30_000L
+        private const val RELAY_RETRY_INTERVAL_MS = 10_000L
         private const val FALL_CANCEL_REQUEST = 4103
     }
 }
