@@ -34,6 +34,7 @@ class NearbyMeshTransport(
     interface Listener {
         fun onPeerConnected(endpointId: String)
         fun onPeerDisconnected(endpointId: String)
+        fun onPeerDiscoveryChanged(discoveredCount: Int)
         fun onBytesReceived(endpointId: String, bytes: ByteArray)
         fun onTransportError(message: String)
     }
@@ -42,6 +43,7 @@ class NearbyMeshTransport(
     private val client: ConnectionsClient = Nearby.getConnectionsClient(appContext)
     private val connectedEndpoints = linkedSetOf<String>()
     private val pendingEndpoints = linkedSetOf<String>()
+    private val discoveredEndpoints = linkedSetOf<String>()
     @Volatile private var started = false
     private val strategy = Strategy.P2P_CLUSTER
     private val serviceId = context.applicationContext.packageName + ".guardian.mesh.v1"
@@ -66,7 +68,11 @@ class NearbyMeshTransport(
         override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
             synchronized(connectedEndpoints) { pendingEndpoints.remove(endpointId) }
             if (result.status.isSuccess) {
-                synchronized(connectedEndpoints) { connectedEndpoints.add(endpointId) }
+                val discoveredCount = synchronized(connectedEndpoints) {
+                    connectedEndpoints.add(endpointId)
+                    (discoveredEndpoints + connectedEndpoints).size
+                }
+                listener.onPeerDiscoveryChanged(discoveredCount)
                 listener.onPeerConnected(endpointId)
             } else {
                 reportFailure("Connection failed: ${result.status.statusCode}", null)
@@ -78,12 +84,23 @@ class NearbyMeshTransport(
                 connectedEndpoints.remove(endpointId)
                 pendingEndpoints.remove(endpointId)
             }
+            listener.onPeerDiscoveryChanged(
+                synchronized(connectedEndpoints) { (discoveredEndpoints + connectedEndpoints).size }
+            )
             listener.onPeerDisconnected(endpointId)
         }
     }
 
     private val discoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
+            // Track discovery separately from successful connections so the UI can
+            // show that a peer was found even while the connection handshake is pending.
+            val discoveredCount = synchronized(connectedEndpoints) {
+                discoveredEndpoints.add(endpointId)
+                (discoveredEndpoints + connectedEndpoints).size
+            }
+            listener.onPeerDiscoveryChanged(discoveredCount)
+
             // Both phones advertise and discover at the same time. If both call
             // requestConnection, the connection can race and fail on both sides.
             // Give each pair one deterministic initiator using per-install endpoint names.
@@ -110,7 +127,12 @@ class NearbyMeshTransport(
         }
 
         override fun onEndpointLost(endpointId: String) {
-            synchronized(connectedEndpoints) { pendingEndpoints.remove(endpointId) }
+            val discoveredCount = synchronized(connectedEndpoints) {
+                pendingEndpoints.remove(endpointId)
+                discoveredEndpoints.remove(endpointId)
+                (discoveredEndpoints + connectedEndpoints).size
+            }
+            listener.onPeerDiscoveryChanged(discoveredCount)
         }
     }
 
@@ -186,7 +208,9 @@ class NearbyMeshTransport(
         synchronized(connectedEndpoints) {
             connectedEndpoints.clear()
             pendingEndpoints.clear()
+            discoveredEndpoints.clear()
         }
+        listener.onPeerDiscoveryChanged(0)
     }
 
     private fun reportFailure(operation: String, error: Exception?) {
