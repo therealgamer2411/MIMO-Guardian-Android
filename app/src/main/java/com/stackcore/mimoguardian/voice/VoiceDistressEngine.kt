@@ -49,6 +49,7 @@ class VoiceDistressEngine(
     @Volatile private var enrollmentMode = false
     @Volatile private var lastAlertAt = 0L
     @Volatile private var lastHintAt = 0L
+    @Volatile private var lastSpeakerExtractionFailure = "لم يُحدد سبب الفشل بعد."
 
     @Synchronized
     @Throws(IOException::class)
@@ -164,7 +165,7 @@ class VoiceDistressEngine(
                         speakerSpeechModel = Model(speakerSpeechModelPath)
                         speakerModel = SpeakerModel(speakerModelPath)
                         if (running.get() && enrollmentMode) {
-                            onStatus("الميكروفون جاهز. تحدث الآن؛ يتم تجهيز بصمتك محليًا.")
+                            onStatus("الميكروفون جاهز. تحدث بشكل طبيعي، ثم أوقف التسجيل عندما تنتهي. سيحلل Vosk العينة كاملة.")
                         }
                     } catch (error: Exception) {
                         if (running.get() && enrollmentMode) {
@@ -176,7 +177,7 @@ class VoiceDistressEngine(
             }
             onStatus(
                 when {
-                    enroll -> "الميكروفون يعمل. نحتاج عينة صوتية واحدة مدتها 4 ثوانٍ."
+                    enroll -> "الميكروفون يعمل. سجّل صوتك بشكل طبيعي ثم أوقف التسجيل؛ لن نحذف أجزاء من العينة."
                     pipeline.acousticAvailable -> "المراقبة تعمل محليًا: فهم الكلام وتحليل الأصوات من ميكروفون واحد."
                     else -> "المراقبة تعمل محليًا عبر فهم الكلام؛ مصنف الأصوات غير متاح حاليًا."
                 }
@@ -334,13 +335,13 @@ class VoiceDistressEngine(
             }
 
             if (enrollmentAudioBuffer.size >= MIN_ENROLLMENT_AUDIO_SAMPLES) {
-                // This is one bounded recording, not an endless sequence of samples.
-                // Stop after the first four-second take and process it off the capture thread.
+                // This is the complete user-controlled recording, not an endless sequence of samples.
+                // The full take is retained until the user stops recording and process it off the capture thread.
                 enrollmentCaptureFinished.set(true)
                 if (enrollmentVoicedSamples >= MIN_ENROLLMENT_VOICED_SAMPLES &&
                     enrollmentVoicedFrames >= MIN_ENROLLMENT_VOICED_FRAMES
                 ) {
-                    sample = FloatArray(MIN_ENROLLMENT_AUDIO_SAMPLES) { enrollmentAudioBuffer[it] }
+                    sample = enrollmentAudioBuffer.toFloatArray()
                     enrollmentExtractionPending = true
                 } else {
                     rejectedSilentWindow = true
@@ -352,7 +353,7 @@ class VoiceDistressEngine(
         }
 
         if (rejectedSilentWindow) {
-            onStatus("لم تكن الأربع ثواني واضحة بما يكفي. انتهى التسجيل؛ اضغط إعادة المحاولة وسجّل مرة واحدة بصوتك الطبيعي.")
+            onStatus("لم يلتقط التسجيل كلامًا كافيًا. تحدث بوضوح ثم أعد المحاولة؛ لن نحذف أي جزء من التسجيل.")
             runCatching { executor.execute {
                 runCatching { sharedAudio?.stop() }
                 onListeningChanged(false)
@@ -367,7 +368,7 @@ class VoiceDistressEngine(
             onStatus("الميكروفون يلتقط صوتك — تجميع العينة $progress٪. استمر في الكلام بشكل طبيعي.")
         }
         val readySample = sample ?: return
-        onStatus("تم التقاط كلام كافٍ — جارٍ تحليل بصمة صوتك.")
+        onStatus("تم حفظ التسجيل كاملًا — جارٍ فحص إطارات المتحدث ثم استخراج البصمة.")
         try {
             executor.execute {
                 try {
@@ -408,7 +409,7 @@ class VoiceDistressEngine(
         if (vector == null) {
             enrollmentMode = false
             stop()
-            onStatus("تعذر استخراج بصمة موثوقة من التسجيل. انتهى التسجيل ولن يُعاد تلقائيًا؛ اضغط إعادة المحاولة.")
+            onStatus("تعذر استخراج بصمة المتحدث: " + lastSpeakerExtractionFailure + ". انتهى التسجيل؛ أعد المحاولة بعد مراجعة السبب.")
             return
         }
 
@@ -432,43 +433,99 @@ class VoiceDistressEngine(
         minimumFrames: Int,
         minimumAudioSamples: Int
     ): FloatArray? {
-        if (audio.size < minimumAudioSamples) return null
-        val speechModel = speakerSpeechModel ?: return null
-        val speaker = speakerModel ?: return null
-        val recognizer = runCatching { Recognizer(speechModel, SAMPLE_RATE, speaker) }.getOrNull() ?: run {
-            showHint("تعذر إنشاء مستخرج بصمة المتحدث؛ تحقق من ملفات نموذج Vosk.")
+        if (audio.size < minimumAudioSamples) {
+            lastSpeakerExtractionFailure = "المقطع أقصر من الحد المطلوب (" + audio.size + " عينة)"
+            return null
+        }
+        val speechModel = speakerSpeechModel ?: run {
+            lastSpeakerExtractionFailure = "نموذج Vosk الصوتي غير محمّل"
+            return null
+        }
+        val speaker = speakerModel ?: run {
+            lastSpeakerExtractionFailure = "نموذج المتحدث vosk-model-spk-0.4 غير محمّل"
+            return null
+        }
+        val recognizer = runCatching { Recognizer(speechModel, SAMPLE_RATE, speaker) }.getOrElse { error ->
+            lastSpeakerExtractionFailure = "تعذر تهيئة Recognizer: " + error.javaClass.simpleName + ": " + (error.message ?: "بلا تفاصيل")
             return null
         }
         return try {
-            // Vosk may expose the speaker vector on a completed segment or only when
-            // the stream is finalized. Inspect both outputs instead of assuming the
-            // final JSON is the only place where the embedding exists.
-            recognizer.acceptWaveForm(audio, audio.size)
-            val segmentJson = runCatching { recognizer.getResult() }.getOrNull()
-            val finalJson = runCatching { recognizer.getFinalResult() }.getOrNull()
-            val candidates = listOfNotNull(segmentJson, finalJson).mapNotNull { json ->
-                runCatching {
-                    val result = JSONObject(json)
-                    val values = result.optJSONArray("spk") ?: return@runCatching null
-                    val frameCount = result.optInt("spk_frames", -1)
-                    if (values.length() < MIN_VECTOR_SIZE) return@runCatching null
-                    // Some Vosk builds omit spk_frames while still returning a valid vector.
-                    if (frameCount >= 0 && frameCount < minimumFrames) return@runCatching null
-                    val vector = FloatArray(values.length()) {
-                        values.optDouble(it, Double.NaN).toFloat()
+            // Enrollment is one continuous six-second sample. Vosk normally finalizes
+            // every short pause as a separate utterance; those fragments often contain
+            // fewer than its 50 non-silence speaker frames and therefore have no "spk".
+            // Extend endpoint delays so the complete enrollment take is evaluated once.
+            recognizer.setEndpointerDelays(10f, 10f, 30f)
+            val chunkSize = 4_000 // 250 ms at 16 kHz
+            val resultJson = mutableListOf<String>()
+            var offset = 0
+            while (offset < audio.size) {
+                val count = minOf(chunkSize, audio.size - offset)
+                val chunk = audio.copyOfRange(offset, offset + count)
+                // Vosk may finalize an utterance during acceptWaveForm(). Its getResult()
+                // can contain the speaker vector; discarding it and reading only the
+                // final flush loses valid spk/spk_frames fields.
+                if (recognizer.acceptWaveForm(chunk, count)) {
+                    runCatching { recognizer.getResult() }
+                        .getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let(resultJson::add)
+                }
+                offset += count
+            }
+
+            // Always flush the remaining audio and inspect this result too.
+            runCatching { recognizer.getFinalResult() }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.let(resultJson::add)
+
+            var sawSpeakerField = false
+            var rejection = "لم يُرجع Vosk حقل spk في نتيجة المقطع"
+            for (json in resultJson) {
+                val parsed = runCatching { JSONObject(json) }.getOrNull() ?: continue
+                // Vosk only emits spk + spk_frames when its internal speaker
+                // extractor has enough non-silence frames (MIN_SPK_FEATS = 50).
+                // Check that evidence first; never infer frame count from recording duration.
+                val frames = parsed.optInt("spk_frames", -1)
+                if (frames < minimumFrames) {
+                    rejection = if (frames < 0) {
+                        "Vosk لم يصدر spk_frames؛ لم تتوفر أدلة كافية لاستخراج بصمة أو تعذر حسابها"
+                    } else {
+                        "spk_frames=" + frames + "، والحد الأدنى " + minimumFrames
                     }
-                    if (vector.any { !it.isFinite() }) return@runCatching null
-                    val energy = vector.sumOf { (it * it).toDouble() }
-                    if (!energy.isFinite() || energy < MIN_VECTOR_ENERGY) return@runCatching null
-                    vector
-                }.getOrNull()
+                    continue
+                }
+                val values = parsed.optJSONArray("spk") ?: continue
+                sawSpeakerField = true
+                if (values.length() < MIN_VECTOR_SIZE) {
+                    rejection = "طول متجه Vosk هو " + values.length() + " قيمة فقط"
+                    continue
+                }
+                val vector = FloatArray(values.length()) { values.optDouble(it, Double.NaN).toFloat() }
+                if (vector.any { !it.isFinite() }) {
+                    rejection = "متجه المتحدث يحتوي على قيم غير صالحة"
+                    continue
+                }
+                val energy = vector.sumOf { (it * it).toDouble() }
+                if (!energy.isFinite() || energy < MIN_VECTOR_ENERGY) {
+                    rejection = "متجه المتحدث فارغ أو طاقته منخفضة جدًا"
+                    continue
+                }
+                lastSpeakerExtractionFailure = ""
+                return vector
             }
-            candidates.firstOrNull() ?: run {
-                showHint("محرك Vosk لم يُرجع متجه متحدث صالحًا. تحقق من توافق نموذج اللغة مع نموذج المتحدث، ثم أعد التسجيل.")
-                null
+            if (!sawSpeakerField && resultJson.isEmpty()) {
+                rejection = "لم يُرجع Vosk أي نتيجة نهائية للمقطع"
+            } else if (!sawSpeakerField) {
+                val keys = resultJson.takeLast(2).mapNotNull {
+                    runCatching { JSONObject(it).keys().asSequence().toList().joinToString(",") }.getOrNull()
+                }.joinToString(" | ")
+                rejection = "Vosk لم يُصدر spk أو spk_frames؛ قد يكون عدد إطارات الكلام غير الصامت أقل من 50، أو تعذر على نموذج المتحدث حساب المتجه. الحقول المستلمة: " + keys.ifBlank { "غير معروفة" }
             }
+            lastSpeakerExtractionFailure = rejection
+            null
         } catch (error: Exception) {
-            showHint("فشل محرك بصمة المتحدث: ${error.javaClass.simpleName}: ${error.message ?: "خطأ غير معروف"}")
+            lastSpeakerExtractionFailure = "خطأ Vosk: " + error.javaClass.simpleName + ": " + (error.message ?: "بلا تفاصيل")
             null
         } finally {
             runCatching { recognizer.close() }
@@ -501,16 +558,16 @@ class VoiceDistressEngine(
     companion object {
         private const val SAMPLE_RATE = 16_000f
         private const val MIN_DISTRESS_AUDIO_SAMPLES = 8_000
-        // Capture a longer clean window: 6 seconds total, requiring at least 2 seconds of voiced audio.
-        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 48_000
-        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 16_000
-        private const val MIN_ENROLLMENT_VOICED_FRAMES = 4
+        // Keep the full user recording. Only the Vosk speaker-frame threshold determines whether the embedding can be accepted.
+        private const val MIN_ENROLLMENT_AUDIO_SAMPLES = 48_000 // minimum safety length: 3 seconds at 16 kHz; the full take is analyzed
+        private const val MIN_ENROLLMENT_VOICED_SAMPLES = 0 // Vosk speaker frames, not an app-side duration estimate, decide voice sufficiency
+        private const val MIN_ENROLLMENT_VOICED_FRAMES = 0
         private const val MIN_ENROLLMENT_VOICE_RMS = 0.010f
         private const val MIN_ENROLLMENT_VOICE_PEAK = 0.025f
         private const val MIN_VECTOR_SIZE = 64
         private const val MIN_VECTOR_ENERGY = 1e-10
         private const val MIN_DISTRESS_SPEAKER_FRAMES = 50
-        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 60
+        private const val MIN_ENROLLMENT_SPEAKER_FRAMES = 50
         // This cosine threshold is provisional and must be calibrated on this app's field data.
         private const val OWNER_MATCH_THRESHOLD = 0.55f
         private const val ALERT_COOLDOWN_MS = 180_000L
