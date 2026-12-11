@@ -4,34 +4,37 @@ This plan is for controlled engineering tests only. Do not rely on this developm
 
 ## Before testing
 - Use at least two Android phones for peer discovery and a third phone for multi-hop relay tests.
-- Install the same build on every phone.
-- Enable Bluetooth and Wi-Fi manually.
-- Grant only the runtime permissions requested by the app.
-- Keep the phones charged and record Android version, device model, battery level, and Google Play services version.
-- Use test incidents only; do not enter real medical or personal information.
+- Install the same production-app APK on every phone.
+- Record Android version, device model, battery level, Google Play services version, app commit, and granted permissions.
+- Use synthetic incidents only; do not enter real medical or personal information.
+- Never test fall detection by intentionally performing a dangerous fall.
 
 ## Test sequence
 
 ### A. App startup and permissions
 1. Install and launch the app.
 2. Verify that the home screen opens without crashing.
-3. Start relay with permissions granted.
+3. Grant the required Bluetooth/Nearby and location permissions separately.
 4. Deny one permission and verify the app explains what is unavailable without crashing.
-5. Stop relay and verify the foreground notification is removed.
+5. Start and stop relay; verify the foreground notification appears and is removed as expected.
 
-### B. Nearby transport
-1. Start relay on two phones with Bluetooth and Wi-Fi enabled.
-2. Keep devices within a few meters.
-3. Verify each phone reports a peer connection.
-4. Turn off Wi-Fi or Bluetooth on one phone and verify a clear transport error is shown.
-5. Restore radios and verify discovery can recover.
+### B. Nearby transport and Bluetooth-only mode
+1. Start relay on two phones with Bluetooth enabled and Wi-Fi enabled.
+2. Keep devices within a few meters and verify peer discovery/connection.
+3. Turn Wi-Fi off on both phones while leaving Bluetooth enabled.
+4. Verify discovery and connection can still start through Nearby Connections, subject to Android permissions and Google Play services.
+5. Send a synthetic packet and verify the peer receives it.
+6. Turn Bluetooth off on one phone. Verify the app reports that Bluetooth is disabled and stops discovery/advertising.
+7. Restore Bluetooth and verify discovery can recover.
+8. Repeat on Android 13+ with the required Nearby Wi-Fi permission granted; separately record behavior when that permission is denied.
 
 ### C. Relay and duplicate handling
 1. Publish a synthetic test alert from phone A.
 2. Verify phone B receives and stores it.
 3. Send the same packet again and verify it does not create a second incident notification.
-4. With phone C in range of B but not A, test whether B can forward the packet to C.
-5. Repeat after temporarily disconnecting C, then reconnect it and verify pending relay replay.
+4. Place phone C within range of B but outside A's range, then test whether B forwards the packet to C.
+5. Disconnect C temporarily, reconnect it, and verify pending relay replay.
+6. Record whether A→B→C worked over actual radios; do not substitute a unit test or UI simulation for this result.
 
 ### D. State and location ordering
 1. Send an active test incident with location sequence 1.
@@ -42,36 +45,41 @@ This plan is for controlled engineering tests only. Do not rely on this developm
 6. Replay the earlier active revision and verify it cannot reactivate the incident.
 
 ### E. Fall-detection heuristic
-1. Test only in a safe, controlled environment.
-2. Do not intentionally fall or perform dangerous movements.
-3. Verify the sensor monitor can be enabled and disabled.
-4. Verify a candidate event displays a cancellation countdown.
-5. Verify cancellation stops the pending alert.
-6. Record false positives and false negatives; sensor heuristics are not medical-grade.
+1. Test only in a safe, controlled environment using safe movement and sensor playback where possible.
+2. Verify the sensor monitor can be enabled and disabled.
+3. Verify a candidate event displays an audible/vibration cancellation countdown.
+4. Verify cancellation stops the pending alert.
+5. Record false positives and false negatives; sensor heuristics are not medical-grade.
+
+### F. Moonshine voice path and first-aid assistant
+1. Grant microphone permission while the app is visible.
+2. Enable voice monitoring and verify the foreground notification and listening state.
+3. Speak a supported test phrase from the documented list and record transcript and trigger result.
+4. Test unrelated speech and background noise; record false activations and missed phrases.
+5. Verify partial transcript feedback is visible while listening.
+6. Open the first-aid assistant, allow each spoken prompt to finish, and verify microphone listening starts automatically.
+7. Test the 12-second no-response timeout, one repeat, and final bystander guidance using a controlled test.
+8. Do not claim speaker identity verification: the current production voice engine is Moonshine-only and does not verify the speaker.
+
+### G. Foreground service and background recovery
+1. Start relay and enable fall monitoring.
+2. Confirm the persistent MIMO Guardian foreground notification is visible.
+3. Press Home and leave the app in the background for at least 15 minutes.
+4. Lock the screen and verify the notification remains visible.
+5. Reopen the app and compare dashboard state, notification, and peer count.
+6. Toggle Bluetooth off and on from Android Quick Settings; verify loss-of-transport reporting and discovery recovery.
+7. Repeat with Wi-Fi disabled/restored while Bluetooth remains enabled.
+8. If available, compare vendor battery settings for unrestricted and default behavior.
+9. As a separate recovery test, force-stop the app in Android Settings. Record that automatic restart is not expected until the user opens it again.
+10. If Android independently kills the process without force-stop, observe whether START_STICKY recreates the service and restores saved preferences.
 
 ## Required evidence per test
-Record: test ID, device model, Android version, build commit, expected result, actual result, screenshot/log if available, and pass/fail.
+Record test ID, device model, Android version, build commit, permissions, expected result, actual result, screenshot/log if available, and pass/fail. Mark tests as **not run** when no physical device was available.
 
 ## Known platform limitations
-- Android may stop background work under battery restrictions, force-stop, reboot, or process death.
-- Nearby Connections requires compatible Google Play services and supported radios.
-- Bluetooth/Wi-Fi availability and peer range vary by device and environment.
+- Nearby Connections requires compatible Google Play services, supported radios, and runtime permissions.
+- The app requires Bluetooth to be enabled before starting nearby discovery. Wi-Fi is optional at the app's start gate, but Android 13+ may still require the Nearby Wi-Fi permission.
+- Bluetooth/Wi-Fi availability, peer range, and selected transport vary by device and environment.
+- Android may stop background work under battery restrictions, force-stop, reboot, process death, or microphone privacy controls.
 - A successful local relay test does not prove nationwide reachability or guaranteed delivery.
-
-
-### F. Foreground service and background recovery
-1. Start Mesh and enable fall monitoring from the app.
-2. Confirm the persistent MIMO Guardian foreground notification is visible.
-3. Press Home and leave the app in the background for at least 15 minutes; do not swipe it away during this first pass.
-4. Lock the screen and verify the notification remains visible.
-5. Reopen the app and compare the dashboard's Mesh, fall-monitor and peer-count state with the notification and the other test phone.
-6. Toggle Bluetooth off and on from Android Quick Settings. Verify the service reports loss of transport and retries discovery after Bluetooth is restored.
-7. Repeat with Wi-Fi disabled and restored.
-8. If the device offers a vendor battery-optimization setting, repeat once with the app unrestricted and once with the default restriction; record the difference.
-9. As a separate recovery test, use Android Settings > Apps > MIMO Guardian > Force stop. Record that Android force-stop is an explicit user stop and that automatic restart is not expected until the user opens the app again.
-10. If Android independently kills the process without a force-stop, observe whether START_STICKY recreates the foreground service and restores the saved fall-monitor preference. Record this separately from force-stop.
-
-Expected interpretation:
-- A persistent foreground notification demonstrates that the user-started service is active; it does not prove continuous execution under every OEM battery policy.
-- Bluetooth/Wi-Fi radio state, Nearby Connections availability, and peer count are separate signals. "Service active" must never be interpreted as "another phone connected".
-- Android force-stop, device shutdown, missing permissions, and vendor-specific background restrictions can interrupt operation.
+- A successful server response does not prove that a person or emergency service received or acted on the alert.
