@@ -70,7 +70,8 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
                 stopVoicePipeline()
                 stopIncidentLocationTracking()
                 stopTransport()
-                runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, false).putBoolean(KEY_FALL_ENABLED, false)
+                runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, false).putBoolean(KEY_MESH_AUTO_RECEIVE, false)
+                    .putBoolean(KEY_FALL_ENABLED, false)
                     .putInt(KEY_PEER_COUNT, 0).putInt(KEY_DISCOVERED_PEER_COUNT, 0).apply()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -142,7 +143,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             meshEndpointName(),
             this
         )
-        runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, true).apply()
+        runtimePrefs().edit().putBoolean(KEY_MESH_ENABLED, true).putBoolean(KEY_MESH_AUTO_RECEIVE, true).apply()
         transport.start()
 
         // Durable store-and-forward retry: disconnected or temporarily unavailable peers
@@ -935,6 +936,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
         const val ACTION_RESOLVE_INCIDENT = "com.stackcore.mimoguardian.mesh.RESOLVE_INCIDENT"
         const val RUNTIME_PREFS = "guardian_runtime_status"
         const val KEY_MESH_ENABLED = "mesh_enabled"
+        const val KEY_MESH_AUTO_RECEIVE = "mesh_auto_receive"
         const val KEY_FALL_ENABLED = "fall_enabled"
         const val KEY_VOICE_ENABLED = "voice_enabled"
         const val KEY_VOICE_ENROLLED = "voice_enrolled"
