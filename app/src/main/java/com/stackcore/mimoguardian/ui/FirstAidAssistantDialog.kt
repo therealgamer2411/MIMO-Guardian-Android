@@ -26,6 +26,7 @@ import ai.moonshine.voice.TranscriptLine
 import com.stackcore.mimoguardian.mesh.GuardianMeshService
 import com.stackcore.mimoguardian.voice.VoiceModelInstaller
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -68,6 +69,8 @@ fun FirstAidAssistantDialog(
     val listeningGate = remember { AtomicBoolean(false) }
     var transcriber by remember { mutableStateOf<MicTranscriber?>(null) }
     var assessmentSent by remember { mutableStateOf(false) }
+    var noResponseAttempts by remember { mutableIntStateOf(0) }
+    var speechActivityNonce by remember { mutableIntStateOf(0) }
 
     fun buildAssessment(): String = buildString {
         append("MIMO LOCAL PATIENT INTERVIEW (Moonshine Arabic on-device speech recognition). ")
@@ -119,6 +122,7 @@ fun FirstAidAssistantDialog(
     fun handleAnswer(raw: String) {
         val text = raw.trim().take(240)
         if (text.isBlank() || completed) return
+        noResponseAttempts = 0
         // A manual button answer must cancel any pending microphone capture,
         // otherwise one buffered transcript could answer the next question too.
         listeningGate.set(false)
@@ -295,6 +299,7 @@ fun FirstAidAssistantDialog(
                         if (listeningGate.get() && !text.isNullOrBlank()) {
                             mainHandler.post {
                                 lastTranscript = text.take(240)
+                                speechActivityNonce++
                                 engineStatus = "أسمع إجابتك الآن..."
                             }
                         }
@@ -332,6 +337,27 @@ fun FirstAidAssistantDialog(
         if (ttsReady && transcriber != null && firstPromptPending && !completed) {
             firstPromptPending = false
             speakLocal(currentPrompt)
+        }
+    }
+
+    // A patient who cannot reach the screen must never be left waiting for a tap.
+    // Give speech recognition time to finalize; repeat the question once on silence,
+    // then record that no response was received and finish the interview safely.
+    LaunchedEffect(listening, currentQuestion, completed, speechActivityNonce) {
+        if (!listening || completed) return@LaunchedEffect
+        delay(12_000L)
+        if (!listeningGate.get() || completed) return@LaunchedEffect
+        if (noResponseAttempts == 0) {
+            noResponseAttempts = 1
+            speakLocal("لم أسمع ردًا صوتيًا. سأعيد السؤال مرة واحدة. $currentPrompt")
+        } else {
+            val question = activeQuestions.getOrNull(currentQuestion)
+            if (question != null) {
+                answers = answers.toMutableMap().also {
+                    it[question.key] = "لم يتم تلقي استجابة صوتية بعد إعادة السؤال؛ قد يكون المصاب غير قادر على الكلام أو الاستجابة"
+                }
+            }
+            finishAssessment("لم يصلني رد صوتي. قد يكون المصاب غير قادر على الكلام أو الاستجابة. إذا كان هناك شخص قريب، فليتحقق من وعيه وتنفسه ويطلب الإسعاف فورًا. طلب الاستغاثة لا يزال قائمًا.")
         }
     }
 
