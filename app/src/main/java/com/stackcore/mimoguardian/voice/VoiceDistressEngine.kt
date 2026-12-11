@@ -512,7 +512,7 @@ class VoiceDistressEngine(
                 val keys = resultJson.takeLast(2).mapNotNull {
                     runCatching { JSONObject(it).keys().asSequence().toList().joinToString(",") }.getOrNull()
                 }.joinToString(" | ")
-                rejection = "نتيجة Vosk لا تحتوي spk؛ الحقول المستلمة: " + keys.ifBlank { "غير معروفة" }
+                rejection = "Vosk لم يُصدر spk أو spk_frames؛ قد يكون عدد إطارات الكلام غير الصامت أقل من 50، أو تعذر على نموذج المتحدث حساب المتجه. الحقول المستلمة: " + keys.ifBlank { "غير معروفة" }
             }
             lastSpeakerExtractionFailure = rejection
             null
