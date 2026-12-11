@@ -111,7 +111,7 @@ class NearbyMeshTransport(
         val missing = GuardianPermissionPolicy.missing(appContext, GuardianPermissionPolicy.meshPermissions())
         if (missing.isNotEmpty()) {
             started = false
-            listener.onTransportError("Missing runtime permissions: ${missing.joinToString()}")
+            listener.onTransportError("لا يمكن تشغيل شبكة الأجهزة القريبة. اسمح بصلاحيات الأجهزة القريبة من إعدادات التطبيق.")
             return
         }
         val bluetoothOn = appContext.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
@@ -119,7 +119,7 @@ class NearbyMeshTransport(
             started = false
             client.stopAdvertising()
             client.stopDiscovery()
-            listener.onTransportError("Bluetooth is disabled. Turn it on to discover nearby Guardian devices; Wi-Fi is optional.")
+            listener.onTransportError("فعّل البلوتوث على الهاتفين لتشغيل الاتصال القريب دون إنترنت. لا يلزم اتصال Wi-Fi أو بيانات الهاتف.")
             return
         }
         if (started) return
@@ -134,7 +134,8 @@ class NearbyMeshTransport(
         ).addOnFailureListener {
             started = false
             client.stopAdvertising()
-            reportFailure("Start advertising", it)
+            client.stopDiscovery()
+            reportFailure("تعذر بدء الإعلان عن الهاتف", it)
         }
 
         client.startDiscovery(
@@ -145,8 +146,9 @@ class NearbyMeshTransport(
                 .build()
         ).addOnFailureListener {
             started = false
+            client.stopAdvertising()
             client.stopDiscovery()
-            reportFailure("Start discovery", it)
+            reportFailure("تعذر البحث عن الهواتف القريبة", it)
         }
     }
 
@@ -157,7 +159,7 @@ class NearbyMeshTransport(
         val isConnected = synchronized(connectedEndpoints) { endpointId in connectedEndpoints }
         if (!isConnected) return
         client.sendPayload(endpointId, Payload.fromBytes(bytes.copyOf()))
-            .addOnFailureListener { reportFailure("Send direct payload", it) }
+            .addOnFailureListener { reportFailure("فشل إرسال البلاغ إلى الهاتف القريب", it) }
     }
 
     fun sendToAll(bytes: ByteArray) {
@@ -165,7 +167,7 @@ class NearbyMeshTransport(
         val endpoints = synchronized(connectedEndpoints) { connectedEndpoints.toList() }
         if (endpoints.isEmpty()) return
         client.sendPayload(endpoints, Payload.fromBytes(bytes.copyOf()))
-            .addOnFailureListener { reportFailure("Send payload", it) }
+            .addOnFailureListener { reportFailure("فشل تمرير البلاغ إلى الأجهزة القريبة", it) }
     }
 
     fun stop() {
