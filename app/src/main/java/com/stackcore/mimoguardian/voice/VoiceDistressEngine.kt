@@ -456,20 +456,28 @@ class VoiceDistressEngine(
             // Extend endpoint delays so the complete enrollment take is evaluated once.
             recognizer.setEndpointerDelays(10f, 10f, 30f)
             val chunkSize = 4_000 // 250 ms at 16 kHz
+            val resultJson = mutableListOf<String>()
             var offset = 0
             while (offset < audio.size) {
                 val count = minOf(chunkSize, audio.size - offset)
                 val chunk = audio.copyOfRange(offset, offset + count)
-                recognizer.acceptWaveForm(chunk, count)
+                // Vosk may finalize an utterance during acceptWaveForm(). Its getResult()
+                // can contain the speaker vector; discarding it and reading only the
+                // final flush loses valid spk/spk_frames fields.
+                if (recognizer.acceptWaveForm(chunk, count)) {
+                    runCatching { recognizer.result }
+                        .getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let(resultJson::add)
+                }
                 offset += count
             }
 
-            // FinalResult flushes the feature pipeline and computes the x-vector
-            // across the entire recording rather than isolated short speech fragments.
-            val resultJson = listOfNotNull(
-                runCatching { recognizer.getFinalResult() }.getOrNull()
-                    ?.takeIf { it.isNotBlank() }
-            )
+            // Always flush the remaining audio and inspect this result too.
+            runCatching { recognizer.finalResult }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.let(resultJson::add)
 
             var sawSpeakerField = false
             var rejection = "لم يُرجع Vosk حقل spk في نتيجة المقطع"
