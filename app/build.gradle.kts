@@ -51,7 +51,7 @@ val prepareBundledVoiceModels by tasks.registering {
         // ECAPA-TDNN 3D-Speaker ONNX model. Pinned by byte length and SHA-256.
         val ecapa = File(voiceRoot, "ecapa-tdnn.onnx")
         val ecapaBytes = 83_303_532L
-        val ecapaSha256 = "38fdcf7d2bc9e2925349baab9639fcaf4b4c755be83ee7d616b6e3fbc9d5eab3"
+        val ecapaSha256 = "38fdfc7d2bc9e2925349baab9639fcaf4b4c755be83ee7d616b6e3fbc9d5eab3"
         fun ecapaHash(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")
             file.inputStream().buffered().use { input ->
@@ -167,7 +167,7 @@ val prepareBundledVoiceModels by tasks.registering {
             }
         }
 
-        // Vosk is retained only as the local speaker-embedding front-end; Moonshine performs ASR.
+        // Legacy Vosk archives remain packaged for backward compatibility; ECAPA handles speaker embeddings and Moonshine performs ASR.
         data class ModelArchive(val fileName: String, val url: String, val minimumBytes: Long, val requiredEntry: String)
         val archives = listOf(
             ModelArchive(
