@@ -99,6 +99,7 @@ private fun GuardianApplicationUi() {
     var voiceSkippedThisSession by remember { mutableStateOf(false) }
     var locationEnabled by remember { mutableStateOf(false) }
     var setupPermissionsGranted by remember { mutableStateOf(false) }
+    var meshPermissionsGranted by remember { mutableStateOf(false) }
 
     fun adapterEnabled(): Boolean = runCatching {
         context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
@@ -148,6 +149,7 @@ private fun GuardianApplicationUi() {
             recentHistory = runCatching { repository.recentHistory(30) }.getOrDefault(recentHistory)
             hasActiveLocalIncident = runCatching { repository.activeForOrigin(localOriginId, System.currentTimeMillis()).any { it.status.name == "ACTIVE" } }.getOrDefault(hasActiveLocalIncident)
             bluetoothEnabled = adapterEnabled()
+            meshPermissionsGranted = GuardianPermissionPolicy.missing(context, GuardianPermissionPolicy.relayPermissions()).isEmpty()
             setupPermissionsGranted = GuardianPermissionPolicy.missing(
                 context,
                 (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct().toTypedArray()
@@ -173,6 +175,22 @@ private fun GuardianApplicationUi() {
             nearbyPeerCount = runtime.getInt(GuardianMeshService.KEY_DISCOVERED_PEER_COUNT, 0)
             serviceStatus = runtime.getString(GuardianMeshService.KEY_LAST_STATUS, "لم تبدأ الخدمة") ?: "لم تبدأ الخدمة"
             delay(1500)
+        }
+    }
+
+    // Keep this phone available as a passive relay after setup, even when it has
+    // not created an SOS itself. An explicit user stop is persisted by the service.
+    LaunchedEffect(onboardingComplete, bluetoothEnabled, meshPermissionsGranted) {
+        if (onboardingComplete && bluetoothEnabled && meshPermissionsGranted) {
+            val prefs = context.getSharedPreferences(GuardianMeshService.RUNTIME_PREFS, android.content.Context.MODE_PRIVATE)
+            val autoReceiveAllowed = prefs.getBoolean(GuardianMeshService.KEY_MESH_AUTO_RECEIVE, true)
+            val meshAlreadyRunning = prefs.getBoolean(GuardianMeshService.KEY_MESH_ENABLED, false)
+            if (autoReceiveAllowed && !meshAlreadyRunning) {
+                ContextCompat.startForegroundService(
+                    context,
+                    Intent(context, GuardianMeshService::class.java).setAction(GuardianMeshService.ACTION_START)
+                )
+            }
         }
     }
 
