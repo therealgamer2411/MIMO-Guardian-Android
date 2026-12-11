@@ -3,7 +3,6 @@ package com.stackcore.mimoguardian.mesh
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.content.Context
-import android.net.wifi.WifiManager
 import com.stackcore.mimoguardian.platform.GuardianPermissionPolicy
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.ConnectionInfo
@@ -22,8 +21,10 @@ import com.google.android.gms.nearby.connection.Strategy
  * multi-hop mesh router. The application layer must authenticate envelopes, persist them,
  * deduplicate incidents and decide what to forward.
  *
- * Start only after the user enables relay and all required Android runtime permissions
- * have been granted. Google Play services must be present on the device.
+ * Nearby Connections selects available transports automatically: Bluetooth remains usable
+ * when Wi-Fi is disabled; Wi-Fi-capable links may be used as an additional/faster medium.
+ * Start only after relay is enabled and Android runtime permissions are granted.
+ * Google Play services must be present on the device.
  */
 class NearbyMeshTransport(
     context: Context,
@@ -114,12 +115,11 @@ class NearbyMeshTransport(
             return
         }
         val bluetoothOn = appContext.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
-        val wifiOn = appContext.getSystemService(WifiManager::class.java)?.isWifiEnabled == true
-        if (!bluetoothOn || !wifiOn) {
+        if (!bluetoothOn) {
             started = false
             client.stopAdvertising()
             client.stopDiscovery()
-            listener.onTransportError("Bluetooth and Wi-Fi must be enabled. Guardian will retry discovery while its foreground service remains active.")
+            listener.onTransportError("Bluetooth is disabled. Turn it on to discover nearby Guardian devices; Wi-Fi is optional.")
             return
         }
         if (started) return
