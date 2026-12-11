@@ -190,7 +190,17 @@ private fun GuardianApplicationUi() {
     }
 
     if (showContacts) TrustedContactsDialog(onDismiss = { showContacts = false })
-    if (showMedic) FirstAidAssistantDialog(onDismiss = { showMedic = false })
+    if (showMedic) FirstAidAssistantDialog(
+        onDismiss = { showMedic = false },
+        onAssessmentReady = { assessment ->
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, GuardianMeshService::class.java)
+                    .setAction(GuardianMeshService.ACTION_MEDIC_ASSESSMENT)
+                    .putExtra(GuardianMeshService.EXTRA_MEDIC_ASSESSMENT, assessment)
+            )
+        }
+    )
 
     if (showProfile) {
         AlertDialog(
