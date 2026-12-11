@@ -81,7 +81,13 @@ fun FirstAidAssistantDialog(
         val engine = tts
         if (engine == null || !ttsReady) {
             speaking = false
-            engineStatus = "الصوت المحلي لم يجهز بعد؛ سيظهر السؤال ويمكنك الإجابة من الأزرار."
+            if (!completed && transcriber != null) {
+                listeningGate.set(true)
+                listening = true
+                engineStatus = "الصوت غير متاح؛ الميكروفون يستمع تلقائيًا للإجابة."
+            } else {
+                engineStatus = "الصوت المحلي لم يجهز بعد؛ سيبدأ الاستماع تلقائيًا عند جاهزية الميكروفون."
+            }
             return
         }
         val utteranceId = "mimo-medic-\${System.nanoTime()}"
@@ -248,8 +254,13 @@ fun FirstAidAssistantDialog(
                 mainHandler.post {
                     speaking = false
                     listeningGate.set(false)
-                    listening = false
-                    engineStatus = "تعذر تشغيل الصوت المحلي؛ اقرأ السؤال ثم اضغط أجب صوتيًا."
+                    listening = transcriber != null && !completed
+                    listeningGate.set(transcriber != null && !completed)
+                    engineStatus = if (transcriber != null && !completed) {
+                        "تعذر تشغيل الصوت؛ الميكروفون يستمع تلقائيًا. اقرأ السؤال الظاهر وأجب بصوتك."
+                    } else {
+                        "تعذر تشغيل الصوت المحلي."
+                    }
                 }
             }
         })
@@ -282,7 +293,10 @@ fun FirstAidAssistantDialog(
                     .modelsFrom(java.io.File(models.moonshineModelRootPath))
                     .onText { text ->
                         if (listeningGate.get() && !text.isNullOrBlank()) {
-                            mainHandler.post { lastTranscript = text.take(240) }
+                            mainHandler.post {
+                                lastTranscript = text.take(240)
+                                engineStatus = "أسمع إجابتك الآن..."
+                            }
                         }
                     }
                     .onLine { line: TranscriptLine ->
@@ -347,14 +361,19 @@ fun FirstAidAssistantDialog(
                         if (!micGranted) {
                             Button(onClick = { micPermission.launch(Manifest.permission.RECORD_AUDIO) }) { Text("السماح بالميكروفون") }
                         } else {
-                            Button(
-                                enabled = !completed && !speaking && transcriber != null,
-                                onClick = {
-                                    listeningGate.set(true)
-                                    listening = true
-                                    engineStatus = "أستمع الآن... أجب عن السؤال الظاهر فقط."
-                                }
-                            ) { Text(if (listening) "جارٍ الاستماع..." else "أجب صوتيًا") }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    if (completed) "انتهى الاستماع."
+                                    else if (listening) "● الميكروفون يستمع تلقائيًا — تكلّم الآن"
+                                    else if (speaking) "ميمو يتحدث... سيبدأ الاستماع تلقائيًا بعد انتهاء السؤال."
+                                    else "انتظار بدء الاستماع التلقائي...",
+                                    color = if (listening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
