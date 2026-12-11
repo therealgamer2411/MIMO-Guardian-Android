@@ -132,12 +132,7 @@ class GuardianMeshService : Service(), NearbyMeshTransport.Listener {
             broadcast = { bytes -> if (::transport.isInitialized) transport.sendToAll(bytes) },
             onFirstAlert = { packet ->
                 showEmergencyRelayNotification(packet)
-                // A phone that receives an offline-relayed SOS can act as the internet gateway.
-                // The SOS ID is preserved so the dispatch backend can correlate relay deliveries.
-                dispatchCloudReport(
-                    packet,
-                    "Emergency received from a nearby Guardian device and accepted for relay. SOS ID: ${packet.sosId}."
-                )
+                updateServiceNotification("استقبل هذا الهاتف استغاثة من جهاز قريب — تم حفظ البلاغ وإعادة تمريره عبر الشبكة.")
             },
             onRejected = { message -> updateServiceNotification("تعذر تمرير رسالة: $message") }
         )
