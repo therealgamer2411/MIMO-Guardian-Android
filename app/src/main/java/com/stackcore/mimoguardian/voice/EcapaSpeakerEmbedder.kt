@@ -182,7 +182,7 @@ internal class EcapaSpeakerEmbedder(context: Context) : AutoCloseable {
 
     companion object {
         private const val SAMPLE_RATE = 16_000
-        private const val MIN_SECONDS = 3.6
+        private const val MIN_SECONDS = 1.0
         private const val FRAMES = 360
         private const val MEL_BINS = 80
         private const val EMBEDDING_SIZE = 192
