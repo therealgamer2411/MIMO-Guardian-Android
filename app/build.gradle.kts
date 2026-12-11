@@ -26,6 +26,13 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     sourceSets.getByName("main").assets.srcDir(bundledVoiceAssets)
+    packaging {
+        jniLibs {
+            // Moonshine and the direct ONNX Runtime dependency both ship this same JNI library.
+            // Package one copy per ABI instead of failing native-library merge.
+            pickFirsts += setOf("**/libonnxruntime.so")
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -47,6 +54,50 @@ val prepareBundledVoiceModels by tasks.registering {
     doLast {
         val voiceRoot = bundledVoiceAssets.get().dir("voice_models").asFile
         check(voiceRoot.mkdirs() || voiceRoot.isDirectory)
+
+        // ECAPA-TDNN 3D-Speaker ONNX model. Pinned by byte length and SHA-256.
+        val ecapa = File(voiceRoot, "ecapa-tdnn.onnx")
+        val ecapaBytes = 83_303_532L
+        val ecapaSha256 = "38fdfc7d2bc9e2925349baab9639fcaf4b4c755be83ee7d616b6e3fbc9d5eab3"
+        fun ecapaHash(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        }
+        if (!ecapa.isFile || ecapa.length() != ecapaBytes || runCatching { ecapaHash(ecapa) != ecapaSha256 }.getOrDefault(true)) {
+            ecapa.delete()
+            val partial = File(voiceRoot, "ecapa-tdnn.onnx.part")
+            partial.delete()
+            val connection = (URL("https://huggingface.co/mpai-community/ecapa-tdnn-3dspeaker-onnx/resolve/main/ecapa-tdnn.onnx").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 30_000
+                readTimeout = 300_000
+                instanceFollowRedirects = true
+            }
+            try {
+                connection.connect()
+                check(connection.responseCode in 200..299) { "ECAPA model download failed: HTTP ${connection.responseCode}" }
+                connection.inputStream.use { input ->
+                    partial.outputStream().buffered().use { output -> input.copyTo(output) }
+                }
+                check(partial.length() == ecapaBytes && ecapaHash(partial) == ecapaSha256) {
+                    "ECAPA model integrity check failed; refusing to package an unverified model."
+                }
+                check(partial.renameTo(ecapa)) { "Could not finalize ECAPA model." }
+                logger.lifecycle("Bundled verified ECAPA-TDNN speaker model (${ecapa.length()} bytes)")
+            } finally {
+                connection.disconnect()
+                partial.delete()
+            }
+        } else {
+            logger.lifecycle("Using cached verified ECAPA-TDNN model")
+        }
 
         // Moonshine's Arabic Tiny Streaming model (all eight files are pinned by size + CRC32C).
         val moonshineDirectory = File(voiceRoot, "moonshine-ar/stt-ar-2")
@@ -123,7 +174,7 @@ val prepareBundledVoiceModels by tasks.registering {
             }
         }
 
-        // Vosk is retained only as the local speaker-embedding front-end; Moonshine performs ASR.
+        // Legacy Vosk archives remain packaged for backward compatibility; ECAPA handles speaker embeddings and Moonshine performs ASR.
         data class ModelArchive(val fileName: String, val url: String, val minimumBytes: Long, val requiredEntry: String)
         val archives = listOf(
             ModelArchive(
@@ -245,6 +296,7 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
     implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
     implementation("ai.moonshine:moonshine-voice:0.1.6")
     implementation("com.google.mediapipe:tasks-audio:0.10.35")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
