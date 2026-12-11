@@ -83,7 +83,7 @@ private fun GuardianApplicationUi() {
     var voiceListening by remember { mutableStateOf(false) }
     var voicePartial by remember { mutableStateOf("") }
     var voiceLastActivityAt by remember { mutableLongStateOf(0L) }
-    var voiceEnrolled by remember { mutableStateOf(com.stackcore.mimoguardian.voice.VoiceBiometricStore(context).hasProfile()) }
+    var voiceEnrolled by remember { mutableStateOf(true) }
     var fallPending by remember { mutableStateOf(false) }
     var fallSecondsRemaining by remember { mutableIntStateOf(0) }
     var pendingVoiceAction by remember { mutableStateOf(GuardianMeshService.ACTION_ENROLL_VOICE) }
@@ -167,7 +167,7 @@ private fun GuardianApplicationUi() {
             fallSecondsRemaining = if (fallPending && fallStartedAt > 0L) {
                 ((20_000L - (System.currentTimeMillis() - fallStartedAt)).coerceAtLeast(0L) / 1000L).toInt()
             } else 0
-            voiceEnrolled = com.stackcore.mimoguardian.voice.VoiceBiometricStore(context).hasProfile()
+            voiceEnrolled = true
             connectedPeerCount = runtime.getInt(GuardianMeshService.KEY_PEER_COUNT, 0)
             serviceStatus = runtime.getString(GuardianMeshService.KEY_LAST_STATUS, "لم تبدأ الخدمة") ?: "لم تبدأ الخدمة"
             delay(1500)
@@ -305,7 +305,7 @@ private fun GuardianApplicationUi() {
                             voiceEnabled = false
                             voiceListening = false
                         } else {
-                            pendingVoiceAction = if (voiceEnrolled) GuardianMeshService.ACTION_ENABLE_VOICE else GuardianMeshService.ACTION_ENROLL_VOICE
+                            pendingVoiceAction = GuardianMeshService.ACTION_ENABLE_VOICE
                             if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                                 ContextCompat.startForegroundService(context, Intent(context, GuardianMeshService::class.java).setAction(pendingVoiceAction))
                             } else voicePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
@@ -439,7 +439,7 @@ private fun OnePageDashboard(
                 status = when {
                     voiceListening -> "تستمع الآن"
                     voiceEnabled -> "قيد التشغيل"
-                    voiceEnrolled -> "البصمة جاهزة"
+                    voiceEnrolled -> "Moonshine جاهز"
                     else -> "تحتاج إعدادًا"
                 },
                 symbol = "◖",
@@ -532,7 +532,7 @@ private fun OnePageDashboard(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("طريقة الاستخدام", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
                 QuickStartStep("1", "جهّز الاتصال", "فعّل البلوتوث والموقع ثم شغّل شبكة الاستغاثة.")
-                QuickStartStep("2", "فعّل الحماية", "شغّل اكتشاف السقوط وسجّل بصمة الصوت لتفعيل الاستغاثة الصوتية.")
+                QuickStartStep("2", "فعّل الحماية", "شغّل اكتشاف السقوط والاستغاثة الصوتية؛ يستخدم هذا الإصدار Moonshine دون بصمة صوت.")
                 QuickStartStep("3", "عند الطوارئ", "اضغط زر SOS أو اترك آليات الحماية المفعّلة تعمل تلقائيًا.")
             }
         }
@@ -593,8 +593,8 @@ private fun DashboardFeatureScreen(
         DashboardSection.VOICE -> when {
             voiceListening -> "الميكروفون يستمع الآن"
             voiceEnabled -> "الخدمة مفعلة — تحقق من حالة الاستماع"
-            voiceEnrolled -> "بصمة الصوت مسجلة"
-            else -> "بصمة الصوت غير مسجلة"
+            voiceEnrolled -> "محرك Moonshine جاهز"
+            else -> "محرك Moonshine غير جاهز"
         }
         DashboardSection.FALL -> if (fallPending) "إنذار سقوط قيد التأكيد" else if (fallEnabled) "اكتشاف السقوط مفعّل" else "اكتشاف السقوط متوقف"
         DashboardSection.NETWORK -> if (relayEnabled) "شبكة التمرير نشطة" else "شبكة التمرير متوقفة"
@@ -603,7 +603,7 @@ private fun DashboardFeatureScreen(
         DashboardSection.PEERS -> if (connectedPeerCount == 0) "لا توجد أجهزة متصلة حاليًا" else "$connectedPeerCount جهاز متصل"
     }
     val description = when (section) {
-        DashboardSection.VOICE -> "يسمع الهاتف عبارات الاستغاثة باللغة العربية، ثم يتحقق من بصمة صوت صاحب الحساب قبل إنشاء بلاغ صوتي. هذا المسار يحتاج تسجيل البصمة وإذن الميكروفون."
+        DashboardSection.VOICE -> "يسمع الهاتف عبارات الاستغاثة باللغة العربية باستخدام Moonshine محليًا. لا توجد بصمة صوت أو تحقق من هوية المتحدث؛ الاستغاثة اليدوية واكتشاف السقوط مستقلان."
         DashboardSection.FALL -> "يحلل الهاتف تسلسل الحركة والسقوط والاصطدام والدوران والسكون. هذه الحماية مستقلة تمامًا عن الميكروفون وبصمة الصوت، وتتيح مهلة إلغاء قبل إرسال البلاغ."
         DashboardSection.NETWORK -> "تسمح الشبكة للأجهزة القريبة المتوافقة بتمرير البلاغات فيما بينها. نشاط الخدمة لا يعني بالضرورة وجود هاتف آخر متصل."
         DashboardSection.BLUETOOTH -> "يستخدم التطبيق اتصال الأجهزة القريبة للمساعدة في اكتشاف الأجهزة وتمرير الاستغاثات. تفعيل البلوتوث وحده لا يعني أن شبكة التمرير بدأت."
@@ -651,7 +651,7 @@ private fun DashboardFeatureScreen(
                 when (section) {
                     DashboardSection.VOICE -> {
                         Text(
-                            if (voiceEnrolled) "حالة البصمة: مسجلة على هذا الهاتف." else "لم تُسجل بصمة صوت صاحب الحساب بعد.",
+                            "محرك Moonshine هو محرك الكلام الوحيد في هذا الإصدار. لا يتم إنشاء بصمة صوت أو التحقق من هوية المتحدث.",
                             color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                         )
                         if (voicePartial.isNotBlank()) {
@@ -669,7 +669,7 @@ private fun DashboardFeatureScreen(
                                 when {
                                     voiceEnabled -> "إيقاف الاستماع الصوتي"
                                     voiceEnrolled -> "تشغيل الاستغاثة الصوتية"
-                                    else -> "تسجيل بصمة صوت صاحب الهاتف"
+                                    else -> "تشغيل الاستغاثة الصوتية"
                                 },
                                 fontWeight = FontWeight.Bold
                             )
