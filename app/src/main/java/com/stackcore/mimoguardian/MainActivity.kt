@@ -755,40 +755,50 @@ private fun HeaderBlock(subtitle: String) {
 @Composable
 private fun HeroEmergencyCard(protected: Boolean, onSos: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(30.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF0E4038), Color(0xFF176B5C), Color(0xFF27877A))))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(29.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF153F34), Color(0xFF1D6651), Color(0xFF2B8067))))
     ) {
-        Column(Modifier.padding(21.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(color = Color(0x2BFFFFFF), shape = CircleShape) {
-                    Text("MIMO  •  PERSONAL SAFETY", color = Color(0xFFE7F5EF), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp))
+        Box(Modifier.size(190.dp).align(Alignment.TopEnd).offset(x = 65.dp, y = (-75).dp)
+            .clip(CircleShape).background(Color(0x14FFFFFF)))
+        Box(Modifier.size(130.dp).align(Alignment.BottomStart).offset(x = (-55).dp, y = 65.dp)
+            .clip(CircleShape).background(Color(0x12FFFFFF)))
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x22FFFFFF)), contentAlignment = Alignment.Center) {
+                    Text("M", color = Color(0xFFF1D69A), fontSize = 23.sp, fontWeight = FontWeight.Black)
                 }
-                Spacer(Modifier.weight(1f))
-                Box(Modifier.size(10.dp).clip(CircleShape).background(if (protected) Color(0xFF8DE2B9) else Gold))
+                Spacer(Modifier.width(9.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text("MIMO GUARDIAN", color = Color(0xFFE7F4EC), fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.3.sp)
+                    Text("رفيقك وقت الطوارئ", color = Color(0xFFB9D8C9), fontSize = 10.sp)
+                }
+                Surface(color = Color(0x20FFFFFF), shape = CircleShape) {
+                    Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(if (protected) Color(0xFF8BE0B3) else Color(0xFFF0C779)))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (protected) "الحماية نشطة" else "جاهز للتفعيل", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
-            Text("حمايتك أقرب\nمما تتخيل.", color = White, fontSize = 29.sp, lineHeight = 37.sp, fontWeight = FontWeight.Black)
+            Spacer(Modifier.height(2.dp))
+            Text("المساعدة،
+في متناولك.", color = Color.White, fontSize = 30.sp, lineHeight = 37.sp, fontWeight = FontWeight.Black)
             Text(
-                if (protected) "هناك مسارات حماية مفعّلة على هاتفك. يمكنك طلب المساعدة فورًا أو مراجعة إعدادات الحماية." else "جهّز وسائل الحماية، واحتفظ بزر الاستغاثة جاهزًا للاستخدام وقت الحاجة.",
-                color = Color(0xFFD8EEE6), fontSize = 12.sp, lineHeight = 20.sp
+                if (protected) "توجد وسائل حماية مفعّلة على هاتفك. يمكنك طلب المساعدة فورًا أو مراجعة حالتها." else "فعّل وسائل الحماية واحتفظ بزر الاستغاثة جاهزًا عند الحاجة.",
+                color = Color(0xFFD4E9DE), fontSize = 12.sp, lineHeight = 20.sp
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (protected) "الحماية قيد التشغيل" else "ابدأ إعداد الحماية", color = Color(0xFFE5F4ED), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                Text(if (protected) "ACTIVE" else "READY", color = Color(0xFFBFE9D7), fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-            }
             Button(
                 onClick = onSos,
-                modifier = Modifier.fillMaxWidth().height(60.dp),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE45B62), contentColor = White),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+                modifier = Modifier.fillMaxWidth().height(58.dp),
+                shape = RoundedCornerShape(17.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE45D5D), contentColor = Color.White),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 2.dp)
             ) {
-                Text("طلب المساعدة الآن", fontSize = 16.sp, fontWeight = FontWeight.Black)
-                Spacer(Modifier.width(8.dp))
-                Text("SOS", fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                Text("طلب المساعدة الآن", fontSize = 15.sp, fontWeight = FontWeight.Black)
+                Spacer(Modifier.width(9.dp))
+                Text("SOS", fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
             }
-            Text("استخدم الاستغاثة اليدوية عند الحاجة الفعلية فقط", color = Color(0xFFD2E8DF), fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            Text("اضغط فقط عند وجود حالة طارئة فعلية", color = Color(0xFFC6E1D3), fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
     }
 }
