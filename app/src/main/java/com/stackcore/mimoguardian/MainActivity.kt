@@ -174,6 +174,12 @@ private fun GuardianApplicationUi() {
         }
     }
 
+    // Launch the AI Medic for active local emergencies too (automatic fall/voice SOS),
+    // not only when the user presses the manual SOS button.
+    LaunchedEffect(hasActiveLocalIncident) {
+        if (hasActiveLocalIncident) showMedic = true
+    }
+
     val setupPermissions = remember { (GuardianPermissionPolicy.relayPermissions().toList() + GuardianPermissionPolicy.locationPermissions().toList()).distinct().toTypedArray() }
     val setupPermissionsReady = setupPermissionsGranted
     val setupInitialStage = when {
