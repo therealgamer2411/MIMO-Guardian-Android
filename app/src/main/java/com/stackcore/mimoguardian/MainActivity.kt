@@ -74,6 +74,7 @@ private fun GuardianApplicationUi() {
     var fallEnabled by remember { mutableStateOf(false) }
     var bluetoothEnabled by remember { mutableStateOf(false) }
     var connectedPeerCount by remember { mutableIntStateOf(0) }
+    var nearbyPeerCount by remember { mutableIntStateOf(0) }
     var serviceStatus by remember { mutableStateOf("لم تبدأ الخدمة") }
     var showContacts by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
@@ -169,6 +170,7 @@ private fun GuardianApplicationUi() {
             } else 0
             voiceEnrolled = true
             connectedPeerCount = runtime.getInt(GuardianMeshService.KEY_PEER_COUNT, 0)
+            nearbyPeerCount = runtime.getInt(GuardianMeshService.KEY_DISCOVERED_PEER_COUNT, 0)
             serviceStatus = runtime.getString(GuardianMeshService.KEY_LAST_STATUS, "لم تبدأ الخدمة") ?: "لم تبدأ الخدمة"
             delay(1500)
         }
@@ -546,7 +548,11 @@ private fun DashboardFeatureScreen(
         DashboardSection.NETWORK -> if (relayEnabled) "شبكة التمرير نشطة" else "شبكة التمرير متوقفة"
         DashboardSection.BLUETOOTH -> if (bluetoothEnabled) "البلوتوث مفعّل على الهاتف" else "البلوتوث متوقف"
         DashboardSection.LOCATION -> if (locationEnabled) "خدمات الموقع مفعّلة" else "خدمات الموقع متوقفة"
-        DashboardSection.PEERS -> if (connectedPeerCount == 0) "لا توجد أجهزة متصلة حاليًا" else "$connectedPeerCount جهاز متصل"
+        DashboardSection.PEERS -> when {
+            nearbyPeerCount > connectedPeerCount -> "$nearbyPeerCount جهاز قريب — $connectedPeerCount متصل"
+            connectedPeerCount > 0 -> "$connectedPeerCount جهاز متصل"
+            else -> "جارٍ البحث عن أجهزة قريبة"
+        }
     }
     val description = when (section) {
         DashboardSection.VOICE -> "يسمع الهاتف عبارات الاستغاثة باللغة العربية باستخدام Moonshine محليًا. لا توجد بصمة صوت أو تحقق من هوية المتحدث؛ الاستغاثة اليدوية واكتشاف السقوط مستقلان."
@@ -643,7 +649,8 @@ private fun DashboardFeatureScreen(
                         }
                     }
                     DashboardSection.NETWORK -> {
-                        Text("الأجهزة المتصلة حاليًا: $connectedPeerCount", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("الأجهزة القريبة المكتشفة: $nearbyPeerCount", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("الأجهزة المتصلة فعليًا: $connectedPeerCount", color = Teal, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Button(
                             onClick = onToggleNetwork,
                             modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -672,12 +679,12 @@ private fun DashboardFeatureScreen(
                     }
                     DashboardSection.PEERS -> {
                         Text(
-                            connectedPeerCount.toString(),
+                            nearbyPeerCount.toString(),
                             color = Teal,
                             fontSize = 42.sp,
                             fontWeight = FontWeight.Black
                         )
-                        Text("عدد الأجهزة المتصلة في هذه اللحظة. قد يظل العدد صفرًا حتى يقترب هاتف آخر يعمل بالتطبيق.", color = Muted, fontSize = 12.sp, lineHeight = 20.sp)
+                        Text("هذا عدد الهواتف التي اكتشفها البحث القريب. المتصل فعليًا الآن: $connectedPeerCount. إذا ظل العدد صفرًا والهاتفان بجوار بعضهما، راجع حالة الخدمة والأذونات أدناه.", color = Muted, fontSize = 12.sp, lineHeight = 20.sp)
                     }
                 }
                 Divider(color = Line)
