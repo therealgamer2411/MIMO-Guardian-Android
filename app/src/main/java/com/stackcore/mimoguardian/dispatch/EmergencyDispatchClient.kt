@@ -17,7 +17,8 @@ class EmergencyDispatchClient {
         packet: EmergencyPacket,
         profile: GuardianEmergencyProfile,
         language: String,
-        summary: String
+        summary: String,
+        patientAssessment: String? = null
     ): DispatchResult {
         if (profile.displayName.isBlank()) return DispatchResult(false, "أدخل الاسم في ملف الطوارئ")
         if (!EMAIL_PATTERN.matches(profile.email)) return DispatchResult(false, "البريد الإلكتروني في ملف الطوارئ غير صحيح")
@@ -41,6 +42,8 @@ class EmergencyDispatchClient {
             .put("lang", if (language == "en") "en" else "ar")
             .put("location", location)
             .put("ai_summary", summary.take(2_000))
+            .put("patient_assessment", patientAssessment?.take(1_800) ?: "")
+            .put("update_type", if (patientAssessment.isNullOrBlank()) "initial_alert" else "patient_assessment")
             .put("sos_id", packet.sosId)
             .put("device_id", packet.originId)
             .toString()
